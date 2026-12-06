@@ -57,8 +57,8 @@ nTop: db
 nBot: db
 nNE: db                         ; edges: sign of (height - eye), 256 log2 of the rows it is from the middle at distance 1
 nNZ: db
-nSg: ds 4
-nL: ds 8
+nEdge: ds 12                    ; per edge: the sign, then the log (2)
+nEK: ds 16                      ; per edge, for its tile's either sense: the cell's state, its palette (0, -: no cell)
 nZone: ds 5                     ; what is above, between and below them: a surface (| $80: a flat), or NONE
 nYl: ds 4                       ; the edges' rows + 64 at the cell column's left and right
 nYr: ds 4
@@ -74,7 +74,10 @@ nRow: db
 nZi: db
 nJ: db
 nBase: db
-nMapPtr: dw
+nM: db
+nDone: ds 32                    ; per map column: all its cells are closed
+nStLo: db
+nStHi: db
 nTile: db
 nAttr: db
 nZa: db
@@ -160,10 +163,19 @@ RenderHybrid::
     ldh [hViewZ + 1], a
     ld a, 1
     ldh [rSVBK], a
+    ld a, 7
+    ld [wPhase], a
     call PlaceFar
+    ld a, 8
+    ld [wPhase], a
     call CopyFar
-    ld hl, STATE
+    ld hl, nDone
     xor a
+    ld b, 32
+.cn ld [hl+], a
+    dec b
+    jr nz, .cn
+    ld hl, STATE
     ld b, 64
 .cs
     REPT 8
@@ -763,6 +775,8 @@ CmpS:
 
 ; ---------------------------------------------------------------- a near wall
 NearSeg:                        ; hl = seg
+    ld a, 2
+    ld [wPhase], a
     ld a, l
     ld [nSegIdx], a
     ld a, h
@@ -872,6 +886,34 @@ NearSeg:                        ; hl = seg
     ld a, [nCa]
     cp b
     ret nc
+    srl a                       ; is any of its cell columns still open?
+    srl a
+    ld c, a
+    ld a, b
+    dec a
+    srl a
+    srl a
+    sub c
+    inc a
+    ld b, a
+    ld a, [nC0]
+    add c
+    ld c, a
+.dn ld a, c
+    and 31
+    add LOW(nDone)
+    ld l, a
+    ld a, HIGH(nDone)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    or a
+    jr z, .some
+    inc c
+    dec b
+    jr nz, .dn
+    ret
+.some
     ; its direction and the angle straight at it
     LDHL16 nSegIdx
     ld a, h
@@ -921,6 +963,36 @@ NearSeg:                        ; hl = seg
     ld a, d
     sbc h
     ld [nAy + 1], a
+    ldh a, [hSegFlags]
+    and 3
+    jr z, .mul
+    rrca
+    jr c, .upright
+    LDHL16 nAy                  ; along x: 4 * ay, or less it
+    ld a, [nUx + 1]
+    jr .four
+.upright
+    LDHL16 nAx                  ; along y: -4 * ax, or 4 * ax
+    ld a, [nUy + 1]
+    cpl
+.four
+    bit 7, a
+    jr z, .f4
+    NEG_HL
+.f4 bit 7, h
+    ret nz
+    add hl, hl
+    add hl, hl
+    ld b, h
+    ld c, l
+    ld a, b
+    or a
+    jr nz, .dok
+    ld a, c
+    cp 8
+    ret c
+    jr .dok
+.mul
     LDDE16 nUx
     LDBC16 nAy
     call SMul16
@@ -1174,6 +1246,30 @@ NearSeg:                        ; hl = seg
     ld a, [nNE]
     or a
     ret z
+    ld a, 3
+    ld [wPhase], a
+    ld c, 0
+.pz ld b, 0
+    ld hl, nZone
+    add hl, bc
+    ld a, [hl+]
+    ld d, a
+    ld e, [hl]
+    ld a, c
+    add a
+    add a
+    add LOW(nEK)
+    ld l, a
+    ld a, HIGH(nEK)
+    adc 0
+    ld h, a
+    push bc
+    call EdgeKinds
+    pop bc
+    inc c
+    ld a, [nNE]
+    cp c
+    jr nz, .pz
     ; the cell columns it covers, the edges' rows at each boundary between them
     ld a, [nCa]
     srl a
@@ -1317,8 +1413,11 @@ AddEdge:                        ; hl = its height
     ld b, a
     ld a, [nNE]
     ld e, a
+    add a
+    add e
+    ld e, a
     ld d, 0
-    ld hl, nSg
+    ld hl, nEdge
     add hl, de
     ld a, b
     or c
@@ -1333,7 +1432,7 @@ AddEdge:                        ; hl = its height
     jr .lg
 .pos
     ld [hl], 1
-.lg push de
+.lg push hl
     call Ilog
     ld a, [nLkd]
     add l
@@ -1341,16 +1440,85 @@ AddEdge:                        ; hl = its height
     ld a, [nLkd + 1]
     adc h
     ld b, a
-    pop de
-    ld hl, nL
-    add hl, de
-    add hl, de
+    pop hl
+    inc hl
     ld [hl], c
     inc hl
     ld [hl], b
 .inc
     ld hl, nNE
     inc [hl]
+    ret
+
+; what an edge's cells are, from the zones either side (d above, e below), for its tile's either sense -> at hl
+EdgeKinds:
+    ld a, d
+    cp NONE
+    jr z, .aun
+    ld a, e
+    cp NONE
+    jr z, .bun
+    ld a, d
+    and 3
+    ld d, a
+    ld a, e
+    and 3
+    ld e, a
+    push hl
+    ld a, d
+    add a
+    add a
+    add e
+    add LOW(PairTab)
+    ld l, a
+    ld h, HIGH(PairTab)
+    ld b, [hl]
+    ld a, e
+    add a
+    add a
+    add d
+    add LOW(PairTab)
+    ld l, a
+    ld c, [hl]
+    pop hl
+    ld a, ST_CLOSED
+    ld [hl+], a
+    ld a, b
+    ld [hl+], a
+    ld a, ST_CLOSED
+    ld [hl+], a
+    ld [hl], c
+    ret
+.aun
+    ld a, e
+    cp NONE
+    jr z, .dead
+    and 3
+    or $80
+    ld [hl+], a
+    ld [hl], 0
+    inc hl
+    or 4
+    ld [hl+], a
+    ld [hl], 0
+    ret
+.bun
+    ld a, d
+    and 3
+    or $84
+    ld [hl+], a
+    ld [hl], 0
+    inc hl
+    and $83
+    ld [hl+], a
+    ld [hl], 0
+    ret
+.dead
+    xor a
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl], a
     ret
 
 ; the edges' rows (+ 64) at the cell boundary whose angle from the wall's normal is nPhi -> nYr
@@ -1360,55 +1528,57 @@ Rows:
     ld bc, LcosTab
     add hl, bc
     ld a, [hl+]
-    ld [nLc], a
+    ldh [hEt], a
     ld a, [hl]
-    ld [nLc + 1], a
-    ld c, 0
-.e  ld b, 0
-    ld hl, nSg
-    add hl, bc
-    ld a, [hl]
+    ldh [hEt + 1], a
+    ld hl, nEdge
+    ld de, nYr
+    ld a, [nNE]
+    ldh [hCnt], a
+.e  ld a, [hl+]
     or a
     jr z, .mid
-    push af
-    ld hl, nL
-    add hl, bc
-    add hl, bc
-    ld a, [nLc]
+    ld b, a
+    ldh a, [hEt]
     add [hl]
-    ld e, a
+    ld c, a
     inc hl
-    ld a, [nLc + 1]
+    ldh a, [hEt + 1]
     adc [hl]
-    ld d, a
-    bit 7, d
+    inc hl
+    push hl
+    bit 7, a
     jr nz, .zero
     cp 12
     jr c, .ix
-    ld de, 3071
-.ix ld hl, ExpTab
-    add hl, de
-    add hl, de
+    ld a, $0B
+    ld c, $FF
+.ix ld l, c
+    ld h, a
+    add hl, hl
+    ld a, h
+    add HIGH(ExpTab)
+    ld h, a
     ld a, [hl+]
-    ld d, [hl]
-    ld e, a
-    pop af
-    bit 7, a
+    ld h, [hl]
+    ld l, a
+    bit 7, b
     jr nz, .below
     ld a, LOW(2056)
-    sub e
+    sub l
     ld l, a
     ld a, HIGH(2056)
-    sbc d
-    ld h, a
+    sbc h
     jr nc, .sh
     xor a
     jr .put
 .below
-    ld hl, 2056
-    add hl, de
-.sh ld a, h
-    cp $10
+    ld a, l
+    add LOW(2056)
+    ld l, a
+    ld a, h
+    adc HIGH(2056)
+.sh cp $10
     jr c, .s4
     ld a, 255
     jr .put
@@ -1419,28 +1589,23 @@ Rows:
     swap a
     and $0F
     or h
-    jr .put
-.zero
-    pop af
-.mid
-    ld a, 128
 .put
-    ld hl, nYr
-    ld b, 0
-    add hl, bc
-    ld [hl], a
-    inc c
-    ld a, [nNE]
-    cp c
+    pop hl
+.st ld [de], a
+    inc de
+    ldh a, [hCnt]
+    dec a
+    ldh [hCnt], a
     jr nz, .e
     ret
-
-MapHL:
-    ld a, [nMapPtr]
-    ld l, a
-    ld a, [nMapPtr + 1]
-    ld h, a
-    ret
+.zero
+    ld a, 128
+    jr .put
+.mid
+    inc hl
+    inc hl
+    ld a, 128
+    jr .st
 
 ; edge c at this row: d = its tile, a = e = its bank and flips, bit 0: what is above it is colour 1;
 ; $FF: the cell is all above it, $FE: all below.  Keeps c
@@ -1488,6 +1653,40 @@ EdgeLook:
 
 ; one cell column of the wall: nYl, nYr, nZone, nPart
 Column:
+    ld a, [nC0]
+    ld hl, nK
+    add [hl]
+    and 31
+    ld c, a
+    swap a
+    ld b, a
+    and $F0
+    ld l, a
+    ld a, b
+    and 1
+    add HIGH(STATE)
+    ld h, a
+    ld a, c
+    ld [nM], a
+    ld a, l
+    ld [nStLo], a
+    ld a, h
+    ld [nStHi], a
+    ld b, 16
+.sc ld a, [hl+]
+    cp ST_CLOSED
+    jr nz, .live
+    dec b
+    jr nz, .sc
+    ld a, [nM]                  ; every cell closed: no wall behind need look at this column again
+    add LOW(nDone)
+    ld l, a
+    ld a, HIGH(nDone)
+    adc 0
+    ld h, a
+    ld [hl], 1
+    ret
+.live
     ld c, 0
 .rg ld b, 0
     ld hl, nYl
@@ -1521,33 +1720,293 @@ Column:
     ld a, [nNE]
     cp c
     jr nz, .rg
-    ld a, [nC0]
-    ld hl, nK
-    add [hl]
-    and 31
-    ld c, a
-    swap a
-    ld b, a
-    and $F0
-    ld l, a
-    ld a, b
-    and 1
-    add HIGH(STATE)
-    ld h, a
-    ld a, c
-    ld [nMapPtr], a
-    ld a, HIGH(wMapT)
-    ld [nMapPtr + 1], a
     ld a, 8
     ld [nRow], a
     xor a
     ld [nZi], a
-    ld a, 56                    ; 8 * (row - 1): an edge's row less this is 0..24 across the cell's table
+.zone                           ; the rows wholly in zone z: down to where edge z first crosses a cell
+    ld a, [nZi]
+    ld c, a
+    ld a, [nNE]
+    cp c
+    ld a, 24
+    jr z, .lim
+    ld b, 0
+    ld hl, nFirst
+    add hl, bc
+    ld a, [hl]
+    cp 24
+    jr c, .lim
+    ld a, 24
+.lim
+    ld e, a
+    ld a, [nRow]
+    cp e
+    jr nc, .edge
+    ld b, 0
+    ld hl, nZone
+    add hl, bc
+    ld a, [hl]
+    cp NONE
+    jr z, .skipz
+    push de
+    call FillRun                ; a = what fills them, e = the row to stop at
+    pop de
+.skipz
+    ld a, e
+    ld [nRow], a
+.edge
+    ld a, [nZi]
+    ld c, a
+    ld a, [nNE]
+    cp c
+    ret z
+    ld a, [nRow]
+    cp 24
+    ret nc
+    ld b, 0
+    ld hl, nEnd
+    add hl, bc
+    ld a, [hl]
+    cp 24
+    jr c, .er
+    ld a, 24
+.er ld hl, nRow                 ; the rows edge z crosses, one by one
+    cp [hl]
+    jr z, .nextz
+    jr c, .nextz
+    push af
+    call EdgeRow
+    ld hl, nRow
+    inc [hl]
+    pop af
+    jr .er
+.nextz
+    ld hl, nZi
+    inc [hl]
+    jr .zone
+
+; a cell edge nZi crosses.  The usual case here: an open cell, the wall's whole width in it, no other edge
+EdgeRow:
+    ld a, [nPart]
+    or a
+    jp nz, RowBody
+    ld a, [nRow]
+    sub 8
+    ld hl, nStLo
+    or [hl]
+    ld l, a
+    ld a, [nStHi]
+    ld h, a
+    ld a, [hl]
+    or a
+    jr z, .open
+    cp ST_CLOSED
+    ret z
+    jp RowBody
+.open
+    push hl
+    ld a, [nZi]
+    inc a
+    ld c, a
+    ld a, [nNE]
+    cp c
+    jr z, .one
+    ld b, 0
+    ld hl, nFirst
+    add hl, bc
+    ld a, [nRow]
+    cp [hl]
+    jr c, .one
+    pop hl
+    jp RowBody
+.one
+    ld a, [nRow]
+    dec a
+    add a
+    add a
+    add a
     ld [nBase], a
-.row
+    ld a, [nZi]
+    ld c, a
+    call EdgeLook
+    cp $FE
+    jr c, .tile
+    pop hl
+    jp RowBody
+.tile
+    ld a, e
+    and 1
+    add a
+    ld b, a
+    ld a, c
+    add a
+    add a
+    add b
+    add LOW(nEK)
+    ld l, a
+    ld a, HIGH(nEK)
+    adc 0
+    ld h, a
+    ld a, [hl+]
+    or a
+    jr z, .dead
+    ld b, a
+    ld c, [hl]
+    pop hl
+    ld [hl], b
+    call MapHL
+    ld [hl], d
+    inc h
+    inc h
+    ld a, e
+    and $F8
+    or c
+    ld [hl], a
+    ret
+.dead
+    pop hl
+    ret
+
+; rows nRow .. e - 1 of the cell column are all surface a: the open cells among them get its fill
+FillRun:
+    ld [nKnown], a
+    ld a, [nPart]
+    or a
+    jr z, .fast
+.slow                           ; a wall's end in the column: cell by cell
+    ld a, [nRow]
+    cp e
+    ret nc
+    push de
+    sub 8
+    ld hl, nStLo
+    or [hl]
+    ld l, a
+    ld a, [nStHi]
+    ld h, a
+    ld a, [hl]
+    or a
+    jr z, .sopen
+    cp ST_CLOSED
+    jr z, .snext
+    call RowBody
+    jr .snext
+.sopen
+    ld a, [nKnown]
+    bit 7, a
+    jr nz, .sflat
+    ld a, [nPart]               ; it waits for what is beside it
+    ld b, a
+    and 7
+    ld c, a
+    ld a, b
+    and $40
+    swap a
+    or c
+    or $C0
+    ld [hl], a
+    call MapHL
+    inc h
+    inc h
+    ld a, [nKnown]
+    ld [hl], a
+    jr .snext
+.sflat
+    ld a, [nMinor]
+    or a
+    jr nz, .snext
+    ld [hl], ST_CLOSED
+    call MapHL
+    ld a, [nKnown]
+    and 3
+    add SOLID_TILE
+    ld [hl], a
+    inc h
+    inc h
+    ld [hl], $0F
+.snext
+    pop de
+    ld hl, nRow
+    inc [hl]
+    jr .slow
+.fast
+    ld a, [nRow]
+    ld b, a
+    ld a, e
+    sub b
+    ld b, a                     ; how many
+    ld a, [nKnown]
+    and 3
+    add SOLID_TILE
+    ld c, a
+    call MapHL
+    ld d, h
+    ld e, l
+    ld a, [nRow]
+    sub 8
+    ld hl, nStLo
+    or [hl]
+    ld l, a
+    ld a, [nStHi]
+    ld h, a
+.f  ld a, [hl]
+    or a
+    jr nz, .other
+    ld [hl], ST_CLOSED
+    ld a, c
+    ld [de], a
+    inc d
+    inc d
+    ld a, $0F
+    ld [de], a
+    dec d
+    dec d
+.fn inc l
+    ld a, e
+    add 32
+    ld e, a
+    jr nc, .f2
+    inc d
+.f2 dec b
+    jr nz, .f
+    ret
+.other
+    bit 7, a
+    jr z, .fn                   ; closed
+    push hl                     ; waiting: now it knows
+    push de
+    push bc
+    ld b, a
+    ld [hl], ST_CLOSED
+    ld h, d
+    ld l, e
+    ld a, [nKnown]
+    ld c, a
+    call SettleCell
+    pop bc
+    pop de
+    pop hl
+    jr .fn
+
+; one cell of the wall's column, row nRow (+ 8): whichever of its edges cross it
+RowBody:
+    ld a, [nRow]
+    dec a
+    add a
+    add a
+    add a
+    ld [nBase], a               ; 8 * (row - 1): an edge's row less this is 0..24 across the cell's table
+    ld a, [nRow]
+    sub 8
+    ld hl, nStLo
+    or [hl]
+    ld l, a
+    ld a, [nStHi]
+    ld h, a
     ld a, [hl]
     cp ST_CLOSED
-    jp z, .next
+    ret z
     push hl
 .adv
     ld a, [nZi]
@@ -1771,23 +2230,25 @@ Column:
     call SettleCell
 .pnext
     pop hl
-.next
-    inc l
-    ld a, [nMapPtr]
-    add 32
-    ld [nMapPtr], a
-    jr nc, .nc
-    ld a, [nMapPtr + 1]
-    inc a
-    ld [nMapPtr + 1], a
-.nc ld a, [nBase]
-    add 8
-    ld [nBase], a
+    ret
+
+MapHL:                          ; -> hl = the map's tile cell of column nM, row nRow
     ld a, [nRow]
-    inc a
-    ld [nRow], a
-    cp 24
-    jp nz, .row
+    sub 8
+    rrca
+    rrca
+    rrca
+    ld h, a
+    ld a, [nM]
+    ld l, a
+    ld a, h
+    and $E0
+    or l
+    ld l, a
+    ld a, h
+    and 1
+    add HIGH(wMapT)
+    ld h, a
     ret
 
 ; a waiting cell (hl: its tile in the map, b: its state) gets what is behind or beside it: surface c
@@ -1865,6 +2326,8 @@ SettleCell:
 
 ; what still waits has the far panorama behind it
 Settle:
+    ld a, 4
+    ld [wPhase], a
     xor a
     ld [nK], a
 .col
@@ -1961,6 +2424,7 @@ Row104:
     FOR N, 16
     dw FAR_T + N * FAR_W
     ENDR
+SECTION "pairtab", ROM0, ALIGN[4]
 PairTab:                        ; colour 0's fill * 4 + colour 1's -> the palette with that pair
     INCBIN "build/hy_pair.bin"
 SECTION "pal0", ROM0, ALIGN[3]

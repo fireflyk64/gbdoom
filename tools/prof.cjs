@@ -4,7 +4,7 @@ const path = require('path');
 const BINJGB = process.env.BINJGB || path.join(__dirname, '../../binjgb/out/Wasm');
 const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
 const root = path.join(__dirname, '..');
-const NAMES = ['idle', 'bsp', 'seg setup', 'columns', 'finalize', 'classify', 'wait'];
+const NAMES = ['wait', 'setup', 'walls', 'columns', 'settle', '-', 'present', 'place', 'copy'];
 (async () => {
   const sym = {};
   for (const line of fs.readFileSync(path.join(root, 'build/gbdoom.sym'), 'utf8').split('\n')) {
@@ -25,11 +25,14 @@ const NAMES = ['idle', 'bsp', 'seg setup', 'columns', 'finalize', 'classify', 'w
   console.log('double speed:', (rb(0xFF4D) & 0x80) ? 'yes' : 'NO');
   for (const v of process.argv.slice(2)) {
     const [x, y, a] = v.split(',').map(Number);
-    while (rb(sym.wTest) === 1) step(500);
-    wb(sym.hPX, x); wb(sym.hPX + 1, x >> 8); wb(sym.hPY, y); wb(sym.hPY + 1, y >> 8); wb(sym.hAngle, a); wb(sym.hAngle + 1, a >> 8);
-    wb(sym.wTest, 1);
-    const h = new Array(NAMES.length).fill(0); let n = 0;
-    while (rb(sym.wTest) !== 2 && n < 140 * 600) { step(500); h[rb(sym.wPhase)]++; n++; }
+    let h, n;
+    for (let pass = 0; pass < 2; pass++) {                 // twice: the second time its panorama is loaded
+      while (rb(sym.wTest) === 1 || rb(sym.wPresent) !== 0) step(500);
+      wb(sym.hPX, x); wb(sym.hPX + 1, x >> 8); wb(sym.hPY, y); wb(sym.hPY + 1, y >> 8); wb(sym.wHead, a); wb(sym.wHead + 1, a >> 8);
+      wb(sym.wTest, 1);
+      h = new Array(NAMES.length).fill(0); n = 0;
+      while (rb(sym.wTest) !== 2 && n < 140 * 600) { step(500); h[rb(sym.wPhase)]++; n++; }
+    }
     console.log(v, 'frames', (n / 140.4).toFixed(1), NAMES.map((nm, i) => `${nm} ${(h[i] / 140.4).toFixed(1)}`).join('  '));
   }
 })();

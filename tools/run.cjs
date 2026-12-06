@@ -56,8 +56,8 @@ function symbols(file) {
     for (let k = 0; k < 20000; k++) {
       m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 512);
       const ph = rb(sym.wPhase);
-      if (ph === 1) seen = true;
-      if (seen && ph !== 1) { t1 = m._emulator_get_ticks_f64(e); break; }
+      if (ph !== 0 && ph !== 6) seen = true;
+      if (seen && (ph === 0 || ph === 6)) { t1 = m._emulator_get_ticks_f64(e); break; }
     }
     const draw = (t1 - t0) / 70224;
     while (rb(sym.wTest) !== 2) frame();
