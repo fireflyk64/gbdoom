@@ -1,0 +1,15 @@
+build/
+__pycache__/
+.venv/
+web/gbdoom.gbc
+# game data is yours, never committed
+*.wad
+*.WAD
+fzero.smc
+fzero.spc
+fzero.srm
+# left over from the fsub repository this directory began as
+fsub1/
+fsub2/
+makingfsub/
+makingfsub2/

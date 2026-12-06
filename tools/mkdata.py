@@ -1,0 +1,194 @@
+"""Build the ROM's data: python3 tools/mkdata.py WAD LEVEL  -> build/*.bin, build/data.inc"""
+import sys, os, math, random, struct
+sys.path.insert(0, os.path.dirname(__file__))
+from wad import Wad
+from level import compile_level
+import atlas
+import pvs as pvsmod
+import cells, junction
+from engine import Renderer
+
+OUT = 'build'
+FIRST_LEVEL_BANK = 4
+
+
+def w(name, data):
+    open(os.path.join(OUT, name), 'wb').write(bytes(data))
+
+
+def lookup4_tables(l4):
+    """four heights -> tile: the table is indexed 2 * (((h0 * 9 + h1) * 9 + h2) * 9 + h3); two small tables
+    give the two halves of that from the heights packed two to a byte"""
+    t1 = [0] * 256; t2 = [0] * 256
+    for hi in range(9):
+        for lo in range(9):
+            t1[hi << 4 | lo] = 162 * (9 * hi + lo)
+            t2[hi << 4 | lo] = 2 * (9 * hi + lo)
+    tab = bytearray()
+    import itertools
+    for t in itertools.product(range(9), repeat=4):
+        v = l4[t]
+        tab += bytes([v[0] & 255, ((v[0] >> 8) << 3) | (v[1] << 5) | (v[2] << 6) | v[3]]) if v else b'\xff\xff'
+    return bytes(x & 255 for x in t1) + bytes(x >> 8 for x in t1), bytes(t2), bytes(tab)
+
+
+def font():
+    from PIL import Image, ImageDraw, ImageFont
+    chars = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:.-%/'
+    f = ImageFont.load_default()
+    out = bytearray()
+    for ch in chars:
+        im = Image.new('L', (8, 8), 0)
+        ImageDraw.Draw(im).text((1, -2), ch, 255, font=f)
+        for y in range(8):
+            row = 0
+            for x in range(8):
+                if im.getpixel((x, y)) > 100:
+                    row |= 0x80 >> x
+            out += bytes([row, row])              # colour 3 on colour 0
+    return chars, out
+
+
+def blockmap(lv):
+    """the lines near each block of the map: origin x, y, columns, rows, shift, pad; a word per block: its list's
+    address; the lists: line numbers, $FFFF.  Blocks of 128 units, or bigger until it all fits a bank"""
+    xs = [v[0] for v in lv.vertexes]; ys = [v[1] for v in lv.vertexes]
+    ox, oy = min(xs) - 32, min(ys) - 32
+    for shift in range(7, 12):
+        size = 1 << shift
+        cols = (max(xs) + 32 - ox) // size + 1; rows = (max(ys) + 32 - oy) // size + 1
+        cells = [[] for _ in range(cols * rows)]
+        for i, L in enumerate(lv.linedefs):
+            x1, y1 = lv.vertexes[L['v1']]; x2, y2 = lv.vertexes[L['v2']]
+            # every block the line's box touches (a few too many for sloped lines: harmless)
+            for by in range((min(y1, y2) - oy) // size, (max(y1, y2) - oy) // size + 1):
+                for bx in range((min(x1, x2) - ox) // size, (max(x1, x2) - ox) // size + 1):
+                    cells[by * cols + bx].append(i)
+        out = bytearray(struct.pack('<hhBBBx', ox, oy, cols, rows, shift))
+        base = 8 + 2 * len(cells)
+        lists = bytearray(); table = bytearray()
+        for c in cells:
+            table += struct.pack('<H', 0x4000 + base + len(lists))
+            lists += b''.join(struct.pack('<H', i) for i in c) + b'\xff\xff'
+        out += table + lists
+        if len(out) <= 16384 and cols < 256 and rows < 256:
+            return bytes(out)
+    raise SystemExit('the map is too big for the blockmap')
+
+
+def level_bins(lv):
+    def s16(v):
+        return struct.pack('<h', v)
+    verts = b''.join(struct.pack('<hh', x, y) for x, y in lv.vertexes)
+    segs = bytearray()
+    for s in lv.segs:
+        x1, y1 = lv.vertexes[s['v1']]; x2, y2 = lv.vertexes[s['v2']]
+        dx, dy = x2 - x1, y2 - y1
+        fl = (1 if dx == 0 else 0) | (2 if dy == 0 else 0)
+        segs += struct.pack('<HHHHBBBBhh', s['v1'], s['v2'], s['front'], s['back'] & 0xFFFF,
+                            s['ucol'], s['mcol'], s['lcol'], fl, dx, dy)
+    # what each subsector can see: bit masks over nodes, subsectors, segs
+    P = pvsmod.compute(lv)
+    nb, sb, gb = (len(lv.nodes) + 7) // 8, (len(lv.ssectors) + 7) // 8, (len(lv.segs) + 7) // 8
+    rs = nb + sb + gb
+    per = 16384 // rs
+
+    def mask(items, nbytes):
+        m = bytearray(nbytes)
+        for i in items:
+            m[i >> 3] |= 1 << (i & 7)
+        return bytes(m)
+    rows = [mask(nodes, nb) + mask(sss, sb) + mask(segs, gb) for segs, sss, nodes in P]
+    pvsbins = [b''.join(rows[o:o + per]) for o in range(0, len(rows), per)]
+    ssec = b''.join(struct.pack('<HBBHxx', first, cnt, i // per, 0x4000 + (i % per) * rs)
+                    for i, (cnt, first) in enumerate(lv.ssectors))
+    nodes = bytearray()
+    for (x, y, dx, dy, r, l), (rb, lb) in zip(lv.nodes, lv.node_bbox):
+        if dx == 0:
+            t = 1 | (4 if dy > 0 else 0)
+        elif dy == 0:
+            t = 2 | (4 if dx < 0 else 0)
+        else:
+            t = 0
+        nodes += struct.pack('<hhhhHHBxxx', x, y, dx, dy, r, l, t) + struct.pack('<8h', *rb, *lb)
+    sect = bytearray()
+    for s in lv.sectors:
+        sect += struct.pack('<hhBBBx', s['floor'], s['ceil'], s['fcol'], s['ccol'], 1 if s['sky'] else 0)
+    lines = bytearray()
+    for L in lv.linedefs:
+        x1, y1 = lv.vertexes[L['v1']]; x2, y2 = lv.vertexes[L['v2']]
+        dx, dy = x2 - x1, y2 - y1
+        fl = (1 if (L['back'] < 0 or L['flags'] & 1) else 0) | (2 if dx == 0 else 0) | (4 if dy == 0 else 0)
+        lines += struct.pack('<hhhhBHHxxx', x1, y1, dx, dy, fl, L['front'], L['back'] & 0xFFFF)
+    return dict(lines=bytes(lines), bmap=blockmap(lv), vert=(verts, 4), seg=(bytes(segs), 16), ssec=(ssec, 8), node=(bytes(nodes), 32), sect=(bytes(sect), 8),
+                pvs=pvsbins, pvsoff=(nb, nb + sb))
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    wad = Wad(sys.argv[1]); lv = compile_level(wad, sys.argv[2])
+    tiles, lookup = atlas.build()
+    w('atlas.bin', b''.join(atlas.tile_bytes(m) for m in tiles))
+    # the other tiles, in VRAM after the fills: lines at a cell's right, bottom, both; upright lines; the junctions
+    J = junction.learn(lv, Renderer(lv), pvsmod.compute(lv))
+    blank = [[0] * 8] * 8
+    w('extra.bin', b''.join(atlas.bytes_of(p) for p in cells.BORDERS[1:] + cells.VLINES + J[0] + [blank] * (junction.NTILES - len(J[0]))))
+    t1, t2, tab = lookup4_tables(atlas.build4(lookup))
+    w('l4t1.bin', t1); w('l4t2.bin', t2); w('l4.bin', tab)
+    w('sin.bin', b''.join(struct.pack('<H', round(256 * math.sin(2 * math.pi * i / 1024))) for i in range(257)))
+    w('sq.bin', bytes((n * n // 4) & 255 for n in range(512)) + bytes((n * n // 4) >> 8 for n in range(512)))
+    chars, fnt = font()
+    w('font.bin', fnt)
+    inc = ['; made by tools/mkdata.py', f'DEF N_ATLAS EQU {len(tiles)}']
+    cm = ['NEWCHARMAP hud'] + [f'CHARMAP "{c}", {i}' for i, c in enumerate(chars)]
+    bins = level_bins(lv)
+    span = max(max(abs(v[0]), abs(v[1])) for v in lv.vertexes)
+    assert span < 16000, 'the map reaches too far from the origin for the 16-bit arithmetic'
+    bank = FIRST_LEVEL_BANK + 1
+    hdr = bytearray()
+    asm = []
+    for key in ('vert', 'seg', 'ssec', 'node', 'sect'):
+        data, size = bins[key]
+        per = 16384 // size * size
+        hdr += bytes([bank])
+        for o in range(0, max(len(data), 1), per):
+            w(f'lv_{key}{o // per}.bin', data[o:o + per])
+            asm.append(f'SECTION "lv_{key}{o // per}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_{key}{o // per}.bin"')
+            bank += 1
+    hdr += bytes([bank])                          # the visibility rows: a subsector's record says which bank after this one
+    for i, data in enumerate(bins['pvs']):
+        w(f'lv_pvs{i}.bin', data)
+        asm.append(f'SECTION "lv_pvs{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_pvs{i}.bin"')
+        bank += 1
+    hdr += struct.pack('<HHHHH', len(lv.vertexes), len(lv.segs), len(lv.ssectors), len(lv.nodes), len(lv.sectors))
+    hdr += struct.pack('<hhH', lv.start[0], lv.start[1], (lv.start[2] * 65536 // 360) & 0xFFFF)
+    hdr += struct.pack('<HH', *bins['pvsoff'])
+    hdr += bytes([bank])
+    for o in range(0, len(bins['lines']), 16384):
+        w(f'lv_line{o // 16384}.bin', bins['lines'][o:o + 16384])
+        asm.append(f'SECTION "lv_line{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_line{o // 16384}.bin"')
+        bank += 1
+    hdr += bytes([bank])
+    w('lv_bmap.bin', bins['bmap'])
+    asm.append(f'SECTION "lv_bmap", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_bmap.bin"')
+    bank += 1
+    hdr += bytes([bank])                          # the junction table: 81 << 10 bytes
+    for o in range(0, len(J[1]), 16384):
+        w(f'lv_junc{o // 16384}.bin', J[1][o:o + 16384])
+        asm.append(f'SECTION "lv_junc{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_junc{o // 16384}.bin"')
+        bank += 1
+    cols = bytearray()
+    for r, g, b in lv.colors + [(0, 0, 0)] * (64 - len(lv.colors)):
+        cols += struct.pack('<H', r | g << 5 | b << 10)
+    w('lv_hdr.bin', hdr + cols)
+    asm.insert(0, f'SECTION "lv_hdr", ROMX[$4000], BANK[{FIRST_LEVEL_BANK}]\nLevelHeader:\n    INCBIN "build/lv_hdr.bin"')
+    inc.append(f'DEF LEVEL_BANK EQU {FIRST_LEVEL_BANK}')
+    inc.append(f'DEF N_SECTORS EQU {len(lv.sectors)}')
+    open(os.path.join(OUT, 'data.inc'), 'w').write('\n'.join(inc + cm) + '\n')
+    open(os.path.join(OUT, 'level.asm'), 'w').write('\n'.join(asm) + '\n')
+    print(f'{lv.name}: {len(lv.vertexes)} vertexes, {len(lv.segs)} segs, {len(lv.nodes)} nodes, {len(lv.sectors)} sectors, '
+          f'{len(lv.colors)} colours; banks {FIRST_LEVEL_BANK}..{bank - 1}; atlas {len(tiles)} tiles')
+
+
+if __name__ == '__main__':
+    main()

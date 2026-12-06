@@ -1,0 +1,1092 @@
+; gbdoom: Doom levels on the Game Boy Color, drawn as a tilemap of filled-edge tiles.
+; The Python in tools/engine.py and tools/cells.py is the reference: this code does the same
+; arithmetic in the same order, and tools/check.py compares the two.
+
+INCLUDE "hardware.inc"
+INCLUDE "build/data.inc"
+
+DEF NCOL        EQU 80          ; columns, each 2 pixels wide
+DEF COLS        EQU $A000       ; cart RAM: the columns' records, 32 bytes each
+DEF SUMM        EQU $B400       ; cart RAM: per column its 16 bands of 8 rows: a colour, or $80|offset of the band's first run
+DEF MULC        EQU $AC          ; cart RAM pages: n * |cos| (low bytes, high bytes), and
+DEF MULS        EQU $AE          ;   n * |sin|, for this frame's angle
+DEF SOLID_TILE  EQU 76          ; VRAM bank 1: four one-colour tiles
+DEF BORDER_TILE EQU 80          ; a fill with a line at its right (+0), bottom (+1), both (+2)
+DEF VLINE_TILE  EQU 83          ; 27 upright boundaries
+DEF JUNC_TILE   EQU 110         ; 146 junctions
+DEF WHITE       EQU $7FFF
+DEF GREY1       EQU $56B5
+DEF GREY2       EQU $318C
+DEF DYN_TILE    EQU 80          ; (unused now: the old pool of drawn tiles)
+DEF DYN_N       EQU 176
+DEF UP_BUDGET   EQU 96          ; tiles of 16 bytes one VBlank has time to copy
+DEF VIEWZ       EQU 41
+DEF DHMAX       EQU 4000
+
+; a column's record
+DEF C_TOP   EQU 0               ; first open row (255: closed)
+DEF C_BOT   EQU 1               ; one past the last open row
+DEF C_TOFF  EQU 2               ; where the next top run goes (4..)
+DEF C_BOFF  EQU 3               ; the newest bottom run (..32)
+
+; hFl bits
+DEF F_MARKC EQU 0
+DEF F_MARKF EQU 1
+DEF F_SOLID EQU 2
+DEF F_UP    EQU 3
+DEF F_LO    EQU 4
+DEF F_ONE   EQU 5
+
+MACRO NEG_HL
+    xor a
+    sub l
+    ld l, a
+    sbc a
+    sub h
+    ld h, a
+ENDM
+MACRO NEG_DE
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+ENDM
+MACRO NEG_BC
+    xor a
+    sub c
+    ld c, a
+    sbc a
+    sub b
+    ld b, a
+ENDM
+MACRO ROMBANK                   ; a = bank
+    ld [rROMB0], a
+ENDM
+
+; ---------------------------------------------------------------- memory
+SECTION "hram", HRAM
+hM0:: ds 3                      ; multiplicand
+hP0:: ds 5                      ; product
+hN0:: ds 3                      ; dividend
+hD0:: ds 3                      ; divisor
+hPXf:: db                       ; the player: 16.8 map units
+hPX:: dw
+hPYf:: db
+hPY:: dw
+hAngle:: dw                     ; 0..65535, 0 east, counter-clockwise
+hSin:: dw                       ; * 256
+hCos:: dw
+hViewZ:: dw
+hFrame:: db                     ; stamps the vertex cache
+hOpen:: db                      ; columns not yet closed
+hBkVert:: db
+hBkSeg:: db
+hBkSsec:: db
+hBkNode:: db
+hBkSect:: db
+hBkPvs:: db
+hPvsBank:: db                   ; the player's subsector's visibility row: bank, and its three masks
+hPvsNode:: dw
+hPvsSsec:: dw
+hPvsSeg:: dw
+hBspSP:: dw
+hSeg::                          ; the seg being drawn (16 bytes, as in ROM)
+hSegV1:: dw
+hSegV2:: dw
+hSegFront:: dw
+hSegBack:: dw
+hSegUcol:: db
+hSegMcol:: db
+hSegLcol:: db
+hSegFlags:: db
+hSegDx:: dw
+hSegDy:: dw
+hEt:: ds 6                      ; edges: y (s16.8, +0.5 row), step
+hEb:: ds 6
+hEu:: ds 6
+hEl:: ds 6
+hS0:: ds 3                      ; scale at the first column, u4.20
+hXa:: db
+hXb:: db
+hCnt:: db
+hFl:: db
+hCcol:: db
+hFcol:: db
+hRt:: db
+hRb:: db
+hRu:: db
+hRl:: db
+hT0:: db
+hT1:: db
+hT2:: db
+hT3:: db
+hJoy:: db
+
+SECTION "stack", WRAM0[$C000]
+wStack:: ds 256
+wStackTop::
+wBspStack:: ds 256
+
+SECTION "palstate", WRAM0[$C200]
+wPal:: ds 32                    ; 8 palettes x 4 colours ($FF: free)
+wUsed:: ds 32                   ; pinned by this row
+wDirty:: ds 8                   ; rewritten for this row
+wLate:: ds 8                    ; used by the row above
+wS:: ds 8                       ; the cell's colours
+wSIdx:: ds 8                    ; ... and their index in the chosen palette ($FF: none)
+wColN:: ds 8                    ; per column of the cell: runs, top colour, bottom colour, first run's rows
+wColTop:: ds 8
+wColBot:: ds 8
+wColH:: ds 8
+wKey:: ds 2
+wC0:: db                        ; the cell's first two colours
+wC1:: db
+
+SECTION "dbg", WRAM0[$C500]
+wDbg:: ds 64
+wDbgN:: db
+
+SECTION "colpals", WRAM0[$C600]
+wColPals:: ds 64                ; colour -> the palettes that have it, a bit each
+
+SECTION "colbuf", WRAM0[$C400]
+wColBuf:: ds 128                ; per column of the cell 16 bytes: (colour, rows) until 8 rows
+
+SECTION "where", WRAM0[$C300]
+wWhere:: ds 64                  ; colour -> a slot it was last seen in
+wPosInS:: ds 64                 ; colour -> its place in wS ($FF: not there)
+wColors:: ds 128                ; the level's colours, RGB555
+
+SECTION "vars", WRAM0
+wLCDC:: db
+wPresent:: db                   ; 0 idle, 1 drawn tiles to copy, 2 the map to copy, 3 flip
+wDLCur:: db                     ; high byte of the display list being shown
+wDLPtr:: dw                     ; the interrupt's place in it
+wTicks:: db                     ; VBlanks since the last flip
+wFrameTicks:: db                ; ... that the last frame took
+wUpPos:: db
+wUpLeft:: db
+wDynStart:: db                  ; this frame's first pool tile
+wDynCount:: db
+wDynMax:: db
+wTest:: db                      ; nonzero: the player is placed from outside (tools/check.py)
+wFrames:: db                    ; frames drawn
+wPhase:: db                     ; what the main loop is at (tools/prof.cjs samples it)
+wSegIdx:: dw
+wSegLeft:: db
+wNSsec:: dw
+wNNodes:: dw
+wNodeRec:: dw
+wTabAngle:: dw                  ; the angle the multiplication tables are for
+wCosNeg:: db
+wSinNeg:: db
+wSide:: db
+wBox:: ds 8
+wFrLa:: dw
+wFrLb:: dw
+wFrRa:: dw
+wFrRb:: dw
+wBkLine:: db
+wBkBmap:: db
+wBkJunc:: db
+wPlayerZ:: dw                   ; the floor the player stands on
+wNX:: dw                        ; where the player would step to
+wNY:: dw
+wNXf:: db
+wNYf:: db
+wStepX:: ds 3                   ; one step, 16.8
+wStepY:: ds 3
+wSteps:: db
+wBoxL:: dw
+wBoxR:: dw
+wBoxB:: dw
+wBoxT:: dw
+wBmOx:: dw                      ; the blockmap's header, as in ROM
+wBmOy:: dw
+wBmCols:: db
+wBmRows:: db
+wBmShift:: db
+wBx0:: db
+wBx1:: db
+wBx:: db
+wBy:: db
+wBy1:: db
+wLine:: ds 13                   ; x1, y1, dx, dy, flags (1 blocks, 2 dx = 0, 4 dy = 0), front, back
+wPvsOffS:: dw
+wPvsOffG:: dw
+wEx:: dw
+wEy:: dw
+wQ:: ds 4
+wU:: ds 4
+wW:: ds 4
+wA:: ds 11                      ; transformed vertices: flags, tx s24, tz s24, sx u8.8, s u4.12
+wB:: ds 11
+wV:: ds 11
+wVEntry:: dw
+wVDest:: dw
+wDx:: dw
+wDy:: dw
+wSxA:: dw
+wSA:: dw
+wSxB:: dw
+wSB:: dw
+wDsMag:: ds 3
+wDsSign:: db
+wF:: ds 7                       ; front sector: floor, ceil, fcol, ccol, sky
+wK:: ds 7                       ; back sector
+wFc:: dw
+wFf:: dw
+wEdgeDst:: db
+wEdgeMul:: dw
+wEdgeSign:: db
+; the classifier's
+wRow:: db
+wCx:: db
+wNLate:: db
+wNEarly:: db
+wSN:: db
+wSumPtr:: dw
+wMapPtr:: dw
+wDLW:: dw
+wLast:: db
+wColA:: db
+wColB:: db
+wBestK:: db
+wBest:: db
+wFull:: db
+wMask:: db
+wRoom:: db
+wHave:: db
+wOk:: db
+wFinBase:: dw
+wLastSolid:: db
+wSolidTile:: db
+wSolidAttr:: db
+wFinSum:: dw
+
+DEF V_FLAGS EQU 0
+DEF V_TX    EQU 1
+DEF V_TZ    EQU 4
+DEF V_SX    EQU 7
+DEF V_S     EQU 9
+
+SECTION "dl0", WRAM0[$C800]
+wDL0:: ds 1024                  ; a display list: 64 bytes of row 0's palettes, then
+SECTION "dl1", WRAM0[$CC00]     ;   [line][count (+$80: the status bar's tiles)] count x [BCPS][8 bytes] ... [$FF]
+wDL1:: ds 1024
+
+SECTION "staging", WRAMX[$D000], BANK[1]
+wMapT:: ds 512                  ; the view's 16 rows of 32 tile numbers
+wMapA:: ds 512                  ; ... and attributes
+wDyn:: ds DYN_N * 16            ; the drawn tiles
+
+DEF SECT_BANK   EQU 2           ; WRAM bank 2 at $D000: the sectors, 8 bytes each
+DEF VC_BANK     EQU 3           ; WRAM banks 3..6: the vertex cache, 16 bytes a slot
+
+; ---------------------------------------------------------------- vectors
+SECTION "vblank", ROM0[$40]
+    jp VBlankISR
+SECTION "stat", ROM0[$48]
+    jp StatISR
+SECTION "entry", ROM0[$100]
+    nop
+    jp Start
+    ds $150 - @, 0
+
+SECTION "main", ROM0[$150]
+Start:
+    di
+    ld sp, wStackTop
+.wv ldh a, [rLY]
+    cp 144
+    jr c, .wv
+    xor a
+    ldh [rLCDC], a
+    ldh a, [rKEY1]
+    bit 7, a
+    jr nz, .fast
+    ld a, $30
+    ldh [rP1], a
+    ld a, 1
+    ldh [rKEY1], a
+    stop
+.fast
+    ld a, $0A
+    ld [rRAMG], a
+    xor a
+    ld [$4000], a
+    ld a, 1
+    ldh [rSVBK], a
+    ; clear HRAM and the unbanked WRAM above the stack
+    ld hl, $FF80
+    ld b, $7F
+    xor a
+.ch ld [hl+], a
+    dec b
+    jr nz, .ch
+    ld hl, wBspStack
+    ld bc, $D000 - wBspStack
+    call Fill0
+    ld hl, wPosInS
+    ld b, 64
+    ld a, $FF
+.cp ld [hl+], a
+    dec b
+    jr nz, .cp
+    ; the vertex cache's stamps
+    call ClearVCache
+    ; VRAM
+    ld a, 1
+    ROMBANK
+    xor a
+    ldh [rVBK], a
+    ld hl, AtlasTiles
+    ld de, $8000
+    ld bc, 256 * 16
+    call Copy
+    ld a, 1
+    ldh [rVBK], a
+    ld de, $8000
+    ld bc, (N_ATLAS - 256) * 16
+    call Copy
+    ld hl, $8000 + SOLID_TILE * 16
+    ld c, 0
+.solid
+    ld b, 8
+.s1 xor a
+    bit 0, c
+    jr z, .s2
+    dec a
+.s2 ld [hl+], a
+    xor a
+    bit 1, c
+    jr z, .s3
+    dec a
+.s3 ld [hl+], a
+    dec b
+    jr nz, .s1
+    inc c
+    bit 2, c
+    jr z, .solid
+    ; both maps: solid tile 0 (bank 1), palette 0
+    ld hl, $9800
+    ld bc, $800
+.m1 ld a, $08
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .m1
+    xor a
+    ldh [rVBK], a
+    ld hl, $9800
+    ld bc, $800
+.m0 ld a, SOLID_TILE
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .m0
+    ld a, 1
+    ldh [rVBK], a
+    ld hl, ExtraTiles
+    ld de, $8000 + BORDER_TILE * 16
+    ld bc, ExtraTilesEnd - ExtraTiles
+    call Copy
+    xor a
+    ldh [rVBK], a
+    ld hl, FontTiles
+    ld de, $9000
+    ld bc, FontTilesEnd - FontTiles
+    call Copy
+    ; the status bar: rows 16 and 17 of both maps, the font's tiles, palette 7
+    ld hl, $9800 + 16 * 32
+    call .bar
+    ld hl, $9C00 + 16 * 32
+    call .bar
+    ; palettes black
+    ld a, $80
+    ldh [rBCPS], a
+    ld b, 64
+    xor a
+.pb ldh [rBCPD], a
+    dec b
+    jr nz, .pb
+    call LoadLevel
+    ld a, $FF
+    ld [wTabAngle], a
+    ; an empty display list to show until the first frame is ready
+    ld a, 1                     ; both display lists: the fixed palettes, and the status bar's line
+    ROMBANK
+    ld hl, FixedPals
+    ld de, wDL0
+    ld bc, 64
+    call Copy
+    ld hl, FixedPals
+    ld de, wDL1
+    ld bc, 64
+    call Copy
+    ld a, HIGH(wDL0)
+    ld [wDLCur], a
+    ld hl, wDL0 + 64
+    call HudEntry
+    ld hl, wDL1 + 64
+    call HudEntry
+    ld a, DYN_N
+    ld [wDynMax], a
+    ld a, LCDCF_ON | LCDCF_BG8000 | LCDCF_BGON
+    ld [wLCDC], a
+    ldh [rLCDC], a
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    ld a, $FF
+    ldh [rLYC], a
+    xor a
+    ldh [rIF], a
+    ld a, IEF_VBLANK | IEF_STAT
+    ldh [rIE], a
+    ei
+    jp Main
+
+.bar
+    push hl
+    ld a, 1
+    ldh [rVBK], a
+    ld b, 64
+    ld a, 7
+.b1 ld [hl+], a
+    dec b
+    jr nz, .b1
+    xor a
+    ldh [rVBK], a
+    pop hl
+    ld b, 64
+.b0 ld [hl+], a
+    dec b
+    jr nz, .b0
+    ret
+
+; the status bar's display-list entry at hl, and the list's end
+HudEntry:
+    ld a, 127
+    ld [hl+], a
+    ld a, $81
+    ld [hl+], a
+    ld a, $80 | 56
+    ld [hl+], a
+    ld de, HudPal
+    ld b, 8
+.h  ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .h
+    ld a, $FF
+    ld [hl+], a
+    ret
+HudPal:
+    dw WHITE, GREY1, GREY2, 0
+
+Fill0:                          ; hl, bc = count
+    xor a
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, Fill0
+    ret
+
+Copy:                           ; hl -> de, bc bytes
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec bc
+    ld a, b
+    or c
+    jr nz, Copy
+    ret
+
+ClearVCache:
+    ld a, VC_BANK
+.bank
+    ldh [rSVBK], a
+    ld hl, $D000
+    ld de, 16
+.l  ld [hl], 0
+    add hl, de
+    bit 5, h                    ; $E000
+    jr z, .l
+    inc a
+    cp VC_BANK + 4
+    jr nz, .bank
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+LoadLevel:
+    ld a, LEVEL_BANK
+    ROMBANK
+    ld hl, LevelHeader
+    ld c, LOW(hBkVert)
+    ld b, 6
+.b  ld a, [hl+]
+    ldh [c], a
+    inc c
+    dec b
+    jr nz, .b
+    inc hl                      ; vertexes, segs: not needed
+    inc hl
+    inc hl
+    inc hl
+    ld a, [hl+]
+    ld [wNSsec], a
+    ld a, [hl+]
+    ld [wNSsec + 1], a
+    ld a, [hl+]
+    ld [wNNodes], a
+    ld a, [hl+]
+    ld [wNNodes + 1], a
+    inc hl
+    inc hl
+    ld a, [hl+]
+    ldh [hPX], a
+    ld a, [hl+]
+    ldh [hPX + 1], a
+    ld a, [hl+]
+    ldh [hPY], a
+    ld a, [hl+]
+    ldh [hPY + 1], a
+    ld a, [hl+]
+    ldh [hAngle], a
+    ld a, [hl+]
+    ldh [hAngle + 1], a
+    ld de, wPvsOffS
+    ld b, 4
+.po ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .po
+    ld a, [hl+]
+    ld [wBkLine], a
+    ld a, [hl+]
+    ld [wBkBmap], a
+    ld a, [hl+]
+    ld [wBkJunc], a
+    ld de, wColors
+    ld bc, 128
+    call Copy
+    ld a, SECT_BANK
+    ldh [rSVBK], a
+    ldh a, [hBkSect]
+    ROMBANK
+    ld hl, $4000
+    ld de, $D000
+    ld bc, N_SECTORS * 8
+    call Copy
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+; ---------------------------------------------------------------- interrupts
+VBlankISR:
+    push af
+    push bc
+    push de
+    push hl
+    ld a, [wPresent]
+    cp 3
+    jr nz, .noflip
+    xor a
+    ld [wPresent], a
+    ld a, [wLCDC]
+    xor LCDCF_BG9C00
+    ld [wLCDC], a
+    ld a, [wDLCur]
+    xor HIGH(wDL0) ^ HIGH(wDL1)
+    ld [wDLCur], a
+    ld hl, wTicks
+    ld a, [hl]
+    ld [hl], 0
+    ld [wFrameTicks], a
+    call HudNumber
+.noflip
+IF DEF(DEBUG_DL)
+    xor a
+    ld [wDbgN], a
+ENDC
+    ld a, [wLCDC]
+    ldh [rLCDC], a
+    ld a, [wDLCur]
+    ld h, a
+    ld l, 0
+    ld a, $80
+    ldh [rBCPS], a
+    ld c, LOW(rBCPD)
+    ld b, 16
+.pal
+    REPT 4
+    ld a, [hl+]
+    ldh [c], a
+    ENDR
+    dec b
+    jr nz, .pal
+    ld a, [hl+]
+    ldh [rLYC], a
+    ld a, l
+    ld [wDLPtr], a
+    ld a, h
+    ld [wDLPtr + 1], a
+    ld a, [wPresent]
+    or a
+    jp z, .done
+    ldh a, [rSVBK]
+    push af
+    ld a, 1
+    ldh [rSVBK], a
+    ld d, UP_BUDGET
+    ld a, [wPresent]
+    dec a
+    jr nz, .map
+.dyn
+    ld a, [wUpLeft]
+    or a
+    jr z, .dyndone
+    ld b, a
+    ld a, [wUpPos]
+    ld c, a
+    ld a, DYN_N
+    sub c
+    cp b
+    jr c, .p1
+    ld a, b
+.p1 cp d
+    jr c, .p2
+    ld a, d
+.p2 or a
+    jr z, .out                  ; no time left in this VBlank
+    ld b, a                     ; tiles in this piece
+    ld h, 0
+    ld l, c
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, h
+    add HIGH(wDyn)
+    ldh [rHDMA1], a
+    ld a, l
+    ldh [rHDMA2], a
+    ld a, h
+    add HIGH($8000 + DYN_TILE * 16)
+    ldh [rHDMA3], a
+    ld a, l
+    ldh [rHDMA4], a
+    ld a, 1
+    ldh [rVBK], a
+    ld a, b
+    dec a
+    ldh [rHDMA5], a
+    xor a
+    ldh [rVBK], a
+    ld a, c
+    add b
+    cp DYN_N
+    jr c, .nw
+    sub DYN_N
+.nw ld [wUpPos], a
+    ld a, [wUpLeft]
+    sub b
+    ld [wUpLeft], a
+    ld a, d
+    sub b
+    ld d, a
+    jr .dyn
+.dyndone
+    ld a, 2
+    ld [wPresent], a
+    ld a, d
+    cp 64
+    jr c, .out
+.map
+    ld a, [wLCDC]
+    and LCDCF_BG9C00
+    ld b, HIGH($9C00)
+    jr z, .mp
+    ld b, HIGH($9800)
+.mp ld a, HIGH(wMapT)
+    ldh [rHDMA1], a
+    xor a
+    ldh [rHDMA2], a
+    ld a, b
+    ldh [rHDMA3], a
+    xor a
+    ldh [rHDMA4], a
+    ld a, 31
+    ldh [rHDMA5], a
+    ld a, 1
+    ldh [rVBK], a
+    ld a, HIGH(wMapA)
+    ldh [rHDMA1], a
+    xor a
+    ldh [rHDMA2], a
+    ld a, b
+    ldh [rHDMA3], a
+    xor a
+    ldh [rHDMA4], a
+    ld a, 31
+    ldh [rHDMA5], a
+    xor a
+    ldh [rVBK], a
+    ld a, 3
+    ld [wPresent], a
+.out
+    pop af
+    ldh [rSVBK], a
+.done
+    ld hl, wTicks
+    inc [hl]
+    pop hl
+    pop de
+    pop bc
+    pop af
+    reti
+
+; the last frame's VBlanks, as two digits in the status bar (both maps; VBlank)
+HudNumber:
+    ld b, 0
+.t  cp 10
+    jr c, .u
+    sub 10
+    inc b
+    jr .t
+.u  inc a                       ; the font: ' ' then '0'..
+    ld [$9800 + 16 * 32 + 19], a
+    ld [$9C00 + 16 * 32 + 19], a
+    ld a, b
+    inc a
+    ld [$9800 + 16 * 32 + 18], a
+    ld [$9C00 + 16 * 32 + 18], a
+    ret
+
+; LY = LYC: a display-list entry is due in this line's HBlank
+StatISR:
+    push af
+    push bc
+    push hl
+    ld hl, wDLPtr
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld c, LOW(rBCPD)
+.wait
+    ldh a, [rSTAT]
+    and 3
+    jr nz, .wait
+IF DEF(DEBUG_DL)
+    push hl
+    ld hl, wDbgN
+    ld a, [hl]
+    inc [hl]
+    add LOW(wDbg)
+    ld l, a
+    ld h, HIGH(wDbg)
+    ldh a, [rLY]
+    ld [hl], a
+    pop hl
+ENDC
+    ld a, [hl+]
+    ld b, a
+    bit 7, a
+    jr z, .pal
+    ld a, [wLCDC]               ; the status bar's tiles are at $9000
+    and ~LCDCF_BG8000
+    ldh [rLCDC], a
+    res 7, b
+.pal
+    ld a, [hl+]
+    ldh [rBCPS], a
+    REPT 8
+    ld a, [hl+]
+    ldh [c], a
+    ENDR
+    dec b
+    jr nz, .pal
+    ld a, [hl+]                 ; the next entry's line
+    ld b, a
+    cp $FF
+    jr z, .ret
+    ldh a, [rLY]
+    inc a
+    cp b
+    jr c, .ret                  ; it is later than the next line: come back for it
+.leave                          ; it is the next line (or this one already): stay for its HBlank
+    ldh a, [rSTAT]
+    and 3
+    jr z, .leave
+    jr .wait
+.ret
+    ld a, b
+    ldh [rLYC], a
+    ld a, l
+    ld [wDLPtr], a
+    ld a, h
+    ld [wDLPtr + 1], a
+    pop hl
+    pop bc
+    pop af
+    reti
+
+; ---------------------------------------------------------------- the main loop
+Main:
+    ld a, [wTest]               ; 0: play.  1: draw one frame from where the player was put, then 2: wait
+    cp 2
+    jr nz, .run
+    halt
+    jr Main
+.run
+    or a
+    call z, Move
+    call RenderFrame
+    ld a, 4
+    ld [wPhase], a
+    ld a, 1
+    ROMBANK
+    call Finalize
+    ld a, 6
+    ld [wPhase], a
+.wp ld a, [wPresent]
+    or a
+    jr z, .go
+    halt
+    jr .wp
+.go
+    ld a, 5
+    ld [wPhase], a
+    call Classify
+    xor a
+    ld [wPhase], a
+    ld a, [wDynStart]
+    ld [wUpPos], a
+    ld a, [wDynCount]
+    ld [wUpLeft], a
+    ld a, 1
+    ld [wPresent], a
+    ld hl, wFrames
+    inc [hl]
+    ld a, [wTest]
+    or a
+    jr z, Main
+    ld a, 2
+    ld [wTest], a
+    jr Main
+
+; the pad: turn, walk
+Move:
+    ld a, $20
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    cpl
+    and $0F
+    ldh [hJoy], a
+    ld a, $30
+    ldh [rP1], a
+    ld a, [wFrameTicks]
+    or a
+    jr nz, .t1
+    inc a
+.t1 cp 16
+    jr c, .t2
+    ld a, 16
+.t2 ld b, a                     ; VBlanks the last frame took
+    ldh a, [hJoy]
+    ld c, a
+    ; turning: 2 units of 512/65536 of a turn per VBlank
+    ld a, b
+    add a
+    ld d, a
+    bit 1, c                    ; left
+    jr z, .nl
+    ldh a, [hAngle + 1]
+    add d
+    ldh [hAngle + 1], a
+.nl bit 0, c                    ; right
+    jr z, .nr
+    ldh a, [hAngle + 1]
+    sub d
+    ldh [hAngle + 1], a
+.nr ld a, c
+    and $0C
+    ret z
+    ; walking: 5 units per VBlank, in steps of 10
+    ld a, b
+    inc a
+    srl a
+    ld [wSteps], a
+    ld de, 10
+    bit 2, c                    ; up
+    jr nz, .fw
+    ld de, -10
+.fw push de
+    call SinCos
+    pop de
+    push de
+    ldh a, [hCos]
+    ld c, a
+    ldh a, [hCos + 1]
+    ld b, a
+    call MulS9                  ; e:h:l = 10 cos (16.8)
+    ld a, l
+    ld [wStepX], a
+    ld a, h
+    ld [wStepX + 1], a
+    ld a, e
+    ld [wStepX + 2], a
+    pop de
+    ldh a, [hSin]
+    ld c, a
+    ldh a, [hSin + 1]
+    ld b, a
+    call MulS9
+    ld a, l
+    ld [wStepY], a
+    ld a, h
+    ld [wStepY + 1], a
+    ld a, e
+    ld [wStepY + 2], a
+.step
+    call .tox                   ; both ways at once
+    call .toy
+    call TryMove
+    jr nc, .take
+    call .tox                   ; along the wall: x alone
+    call .keepy
+    call TryMove
+    jr nc, .take
+    call .keepx                 ; y alone
+    call .toy
+    call TryMove
+    jr c, .stuck
+.take
+    ld a, [wNXf]
+    ldh [hPXf], a
+    ld a, [wNX]
+    ldh [hPX], a
+    ld a, [wNX + 1]
+    ldh [hPX + 1], a
+    ld a, [wNYf]
+    ldh [hPYf], a
+    ld a, [wNY]
+    ldh [hPY], a
+    ld a, [wNY + 1]
+    ldh [hPY + 1], a
+.stuck
+    ld hl, wSteps
+    dec [hl]
+    jr nz, .step
+    ret
+.tox
+    ld hl, wStepX
+    ldh a, [hPXf]
+    add [hl]
+    ld [wNXf], a
+    inc hl
+    ldh a, [hPX]
+    adc [hl]
+    ld [wNX], a
+    inc hl
+    ldh a, [hPX + 1]
+    adc [hl]
+    ld [wNX + 1], a
+    ret
+.toy
+    ld hl, wStepY
+    ldh a, [hPYf]
+    add [hl]
+    ld [wNYf], a
+    inc hl
+    ldh a, [hPY]
+    adc [hl]
+    ld [wNY], a
+    inc hl
+    ldh a, [hPY + 1]
+    adc [hl]
+    ld [wNY + 1], a
+    ret
+.keepx
+    ldh a, [hPXf]
+    ld [wNXf], a
+    ldh a, [hPX]
+    ld [wNX], a
+    ldh a, [hPX + 1]
+    ld [wNX + 1], a
+    ret
+.keepy
+    ldh a, [hPYf]
+    ld [wNYf], a
+    ldh a, [hPY]
+    ld [wNY], a
+    ldh a, [hPY + 1]
+    ld [wNY + 1], a
+    ret
+
+INCLUDE "src/math.asm"
+INCLUDE "src/render.asm"
+INCLUDE "src/collide.asm"
+
+SinTable:
+    INCBIN "build/sin.bin"
+SECTION "bits", ROM0, ALIGN[3]
+BitTab::
+    db 1, 2, 4, 8, 16, 32, 64, 128
+
+SECTION "squares", ROM0, ALIGN[8]
+SqLo::                          ; floor(n * n / 4), n = 0..511: low bytes, then high bytes
+    INCBIN "build/sq.bin"
+
+INCLUDE "src/present.asm"
+
+SECTION "atlas", ROMX[$4000], BANK[2]
+L4T1:                           ; heights h0, h1 in one byte -> 162 * (9 h0 + h1): low bytes, high bytes
+    INCBIN "build/l4t1.bin"
+L4T2:                           ; heights h2, h3 -> 2 * (9 h2 + h3)
+    INCBIN "build/l4t2.bin"
+L4Tab:                          ; per four heights: tile, flags ($FF: no tile is that edge)
+    INCBIN "build/l4.bin"
+
+; the tile whose four 2-pixel columns have wKey's heights: carry clear, d = tile number, e = bank/flips and
+; bit 0: the top colour is index 1
+AtlasLookup::
+    ld a, [wKey]
+    ld l, a
+    ld h, HIGH(L4T1)
+    ld e, [hl]
+    inc h
+    ld d, [hl]
+    ld a, [wKey + 1]
+    ld l, a
+    inc h
+    ld a, [hl]
+    add e
+    ld l, a
+    ld a, d
+    adc 0
+    ld h, a
+    ld de, L4Tab
+    add hl, de
+    ld a, [hl+]
+    ld d, a
+    ld e, [hl]
+    ld a, e
+    inc a
+    jr z, .miss
+    or a
+    ret
+.miss
+    scf
+    ret
+
+INCLUDE "build/level.asm"
