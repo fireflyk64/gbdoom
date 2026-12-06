@@ -5,7 +5,7 @@ from wad import Wad
 from level import compile_level
 import atlas
 import pvs as pvsmod
-import cells, junction, script
+import cells, junction, script, hydata
 from engine import Renderer
 
 OUT = 'build'
@@ -176,7 +176,9 @@ def main():
         asm.append(f'SECTION "lv_junc{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_junc{o // 16384}.bin"')
         bank += 1
     # the draw scripts: a table of (bank, address) per subsector and direction, then the scripts, each whole in a bank
-    S = script.build(lv, pvsmod.compute(lv))
+    D = hydata.Data(lv, pvsmod.compute(lv), J)
+    S = D.scripts
+    hb = D.bins()
     table = bytearray(); banks = [bytearray()]
     for scripts in S:
         for sc in scripts:
@@ -195,6 +197,52 @@ def main():
         w(f'lv_scr{i}.bin', data)
         asm.append(f'SECTION "lv_scr{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_scr{i}.bin"')
         bank += 1
+    # the hybrid renderer's: its tables, the segs' constants, which place a block of the map shows, the places' panoramas
+    w('hy_tables.bin', hb['tables'])
+    asm.append(f'SECTION "hy_tables", ROMX[$4000], BANK[{bank}]\nIlogTab::\n    INCBIN "build/hy_tables.bin"')
+    inc.append(f'DEF HY_BK_TAB EQU {bank}')
+    bank += 1
+    inc.append(f'DEF HY_BK_SEG2 EQU {bank}')
+    for o in range(0, len(hb['seg2']), 16384):
+        w(f'hy_seg2_{o // 16384}.bin', hb['seg2'][o:o + 16384])
+        asm.append(f'SECTION "hy_seg2_{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_seg2_{o // 16384}.bin"')
+        bank += 1
+    assert len(hb['block']) <= 16384
+    w('hy_block.bin', hb['block'])
+    asm.append(f'SECTION "hy_block", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_block.bin"')
+    inc.append(f'DEF HY_BK_BLOCK EQU {bank}')
+    bank += 1
+    rec = bytearray(); fb = [bytearray()]
+    for data in hb['far']:
+        if len(fb[-1]) + len(data) > 16384:
+            fb.append(bytearray())
+        rec += struct.pack('<BHx', len(fb) - 1, 0x4000 + len(fb[-1]))
+        fb[-1] += data
+    assert len(rec) <= 16384
+    w('hy_prec.bin', rec)
+    asm.append(f'SECTION "hy_prec", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_prec.bin"')
+    inc.append(f'DEF HY_BK_PREC EQU {bank}')
+    bank += 1
+    inc.append(f'DEF HY_BK_FAR EQU {bank}')
+    for i, data in enumerate(fb):
+        w(f'hy_far{i}.bin', data)
+        asm.append(f'SECTION "hy_far{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_far{i}.bin"')
+        bank += 1
+    inc.append(f'DEF HY_MINX EQU {D.minx}')
+    inc.append(f'DEF HY_MINY EQU {D.miny}')
+    inc.append(f'DEF HY_NBY EQU {D.nby}')
+    w('hy_pair.bin', hydata.PAIR)
+    ff = bytearray([0xFF]) * 256
+    for f in range(3):
+        ff[hydata.SOLID_TILE + f] = f
+    for a in range(3):
+        for i in range(9):
+            ff[hydata.VLINE_TILE + a * 9 + i] = a
+    w('hy_ffill.bin', ff)
+    import hybrid
+    inc.append(f'DEF HY_LK EQU {hybrid.LK}')
+    inc.append(f'DEF HY_HEAD0 EQU {(-lv.start[2] * 640 // 360) % 640}')
+    assert len(lv.vertexes) <= 1024, 'more vertexes than the angle cache holds'
     cols = bytearray()
     for r, g, b in lv.colors + [(0, 0, 0)] * (64 - len(lv.colors)):
         cols += struct.pack('<H', r | g << 5 | b << 10)

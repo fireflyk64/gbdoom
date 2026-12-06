@@ -27,7 +27,7 @@ def ilog(v):
 
 
 ILOG = [0] + [round(256 * math.log2(v)) for v in range(1, 1024)]
-LCOS = [round(256 * math.log2(c)) if (c := math.cos(2 * math.pi * i / TURN)) > 1e-3 else -32768 for i in range(TURN)]
+LCOS = [round(256 * math.log2(c)) if (c := math.cos(2 * math.pi * i / TURN)) > 1e-3 else -16384 for i in range(TURN)]
 EXP = [min(32767, round(2 ** (i / 256))) for i in range(15 * 256)]
 ATAN = [round(math.atan(2 ** (-i / 256)) * TURN / (2 * math.pi)) for i in range(2560)]
 
@@ -173,7 +173,7 @@ class Hybrid:
             zones = [top]; hs = []
             if bs['ceil'] < fc:
                 hs += [fc, bs['ceil']]; zones += [s['ucol'], None]
-            elif bs['ccol'] != fs['ccol'] and top is not None and fc > viewz:
+            elif bs['ccol'] != fs['ccol'] and top is not None:
                 hs += [fc]; zones += [None]
             else:
                 zones = [None]                                     # the same ceiling goes on: no edge, nothing closed
@@ -197,7 +197,7 @@ class Hybrid:
                 e = l + lc
                 off = 0 if (sg == 0 or e < 0) else EXP[min(e, len(EXP) - 1)]
                 y = (1024 - sg * off + 8) >> 4
-                out.append(min(192, max(-64, y)))
+                out.append(min(191, max(-64, y)))
             return out
         k0, k1 = ca >> 2, (cb - 1) >> 2
         yl = rows(k0)

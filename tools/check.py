@@ -1,86 +1,60 @@
 """Compare the ROM with the reference: python3 tools/check.py WAD LEVEL [n views] [-v]
-For each view: the columns' runs (cart RAM) against tools/engine.py, then the screen against tools/cells.py."""
-import sys, os, subprocess, json, collections
+For each view the ROM's map (tile numbers and attributes of the cells drawn) against tools/hybrid.py's."""
+import sys, os, subprocess, json, random
 sys.path.insert(0, os.path.dirname(__file__))
 from wad import Wad
 from level import compile_level
-from engine import Renderer, W, H
-import random
-
-
-def views(lv, R, n, seed=1):
-    """the start, then places all over the level looking any way"""
-    rnd = random.Random(seed)
-    out = [(lv.start[0], lv.start[1], (lv.start[2] * 65536 // 360) & 0xFFFF)]
-    while len(out) < n:
-        cnt, first = lv.ssectors[rnd.randrange(len(lv.ssectors))]
-        vs = [lv.vertexes[lv.segs[i]['v1']] for i in range(first, first + cnt)]
-        x = sum(v[0] for v in vs) // len(vs); y = sum(v[1] for v in vs) // len(vs)
-        sec = lv.sectors[R.sector_at(x, y)]
-        if sec['ceil'] - sec['floor'] < 56:
-            continue
-        out.append((x, y, rnd.randrange(65536)))
-    return out
-import cells
-import pvs as pvsmod
-import junction
+import hybrid, hydata, junction, pvs as pvsmod
 
 OUT = 'build/check'
 
 
-def rom_runs(ram, x):
-    o = x * 32 + 4
-    out = []
-    while True:
-        c, ye = ram[o], ram[o + 1]
-        out.append((c, ye))
-        if ye >= 128 or len(out) > 14:
-            return out
-        o += 2
+def views(lv, D, n, seed=1):
+    """the start, then places all over the level looking any way: (x, y, heading in pixels of the strip)"""
+    rnd = random.Random(seed)
+    out = [(lv.start[0], lv.start[1], (-lv.start[2] * 640 // 360) % 640)]
+    pts = sorted(D.lab.grid(8))
+    while len(out) < n:
+        x, y = rnd.choice(pts)
+        out.append((x + rnd.randrange(-3, 4), y + rnd.randrange(-3, 4), rnd.randrange(1280)))
+    return out
 
 
 def main():
-    wad = Wad(sys.argv[1]); lv = compile_level(wad, sys.argv[2])
+    lv = compile_level(Wad(sys.argv[1]), sys.argv[2])
     n = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else 8
     verbose = '-v' in sys.argv
-    R = Renderer(lv)
     P = pvsmod.compute(lv)
-    J = junction.learn(lv, R, P)
-    vs = views(lv, R, n)
-    out = subprocess.run(['node', 'tools/run.cjs', OUT] + [f'{x & 0xFFFF},{y & 0xFFFF},{a}' for x, y, a in vs],
-                         capture_output=True, text=True)
+    J = junction.learn(lv, None, P)
+    D = hydata.Data(lv, P, J)
+    vs = views(lv, D, n)
+    out = subprocess.run(['node', 'tools/run.cjs', OUT] + [f'{x & 0xFFFF},{y & 0xFFFF},{h}' for x, y, h in vs], capture_output=True, text=True)
     if out.returncode:
         print(out.stderr); sys.exit(1)
     info = [json.loads(l) for l in out.stdout.splitlines() if l.startswith('{')]
-    bad = 0; tot = 0
-    for i, (x, y, a) in enumerate(vs):
-        R.render(x, y, a, pvs=P[R.subsector_at(x, y)])
-        ram = open(f'{OUT}/v{i}.ram', 'rb').read()
-        wrong = [c for c in range(W) if rom_runs(ram, c) != R.runs(c)]
-        img = R.image()
-        cl = cells.classify(img)
-        want = cells.shown(cl, J)
-        st = {'dyn': sum(1 for row in cl for x in row if x[0] == 'J')}
-        rgba = open(f'{OUT}/v{i}.rgba', 'rb').read()
-        # the emulator's RGB for each of our colours: what most of that colour's pixels show
-        votes = {}
-        for r in range(H):
-            for c in range(160):
-                o = (r * 160 + c) * 4
-                votes.setdefault(want[r][c], collections.Counter())[rgba[o:o + 3]] += 1
-        shows = {k: v.most_common(1)[0][0] for k, v in votes.items()}
-        pix = sum(n for k, v in votes.items() for got, n in v.items() if got != shows[k])
-        if len(set(shows.values())) < len(shows):
-            pix += 1                                 # two of our colours showing as one
-        tot += info[i]['frames']
-        ok = not wrong and not pix
-        bad += not ok
-        print(f"view {i} ({x},{y},{a}): {'ok' if ok else 'DIFFERENT'}  columns wrong {len(wrong)}  pixels wrong {pix}  "
-              f"{info[i]['frames']} frames  junctions {st['dyn']}")
-        if verbose and wrong:
-            c = wrong[0]
-            print('   column', c, 'rom', rom_runs(ram, c), 'ref', R.runs(c))
-    print(f'{len(vs) - bad}/{len(vs)} views the same; {tot / len(vs):.1f} frames a view')
+    bad = 0; tot = 0; place = None; worst = 0
+    for i, (x, y, h) in enumerate(vs):
+        place = D.place_of(x, y, place)
+        c0 = ((h + 1188) >> 3) % 160
+        angle = -(102 * h + (h >> 1)) & 0xFFFF
+        direction = (((angle >> 8) + 16) >> 5) & 7
+        cols = D.hy.render(x, y, c0, hydata.W, D.far_of(place), D.lab.eye((x, y)), segs=D.script_segs(x, y, direction))
+        ram = open(f'{OUT}/v{i}.map', 'rb').read()
+        wrong = []
+        for k in range(hydata.W):
+            m = (c0 + k) & 31
+            for cy in range(16):
+                got = (ram[cy * 32 + m], ram[0x200 + cy * 32 + m])
+                if got != hydata.enc(cols[k][cy], J):
+                    wrong.append((k, cy, got, cols[k][cy], hydata.enc(cols[k][cy], J)))
+        ok = not wrong and info[i]['place'] == place and info[i]['c0'] == c0
+        bad += not ok; tot += info[i]['draw']; worst = max(worst, info[i]['draw'])
+        print(f"view {i} ({x},{y},{h}): {'ok' if ok else 'DIFFERENT'}  cells wrong {len(wrong)}  {info[i]['draw']:.2f} VBlanks  "
+              f"place {info[i]['place']} ({place})  c0 {info[i]['c0']} ({c0})  {D.hy.count}")
+        if verbose:
+            for wv in wrong[:6]:
+                print('   column %d row %d: rom %s, reference %s = %s' % wv)
+    print(f'{len(vs) - bad}/{len(vs)} views the same; drawing takes {tot / len(vs):.2f} VBlanks on average, {worst:.2f} at worst')
     sys.exit(1 if bad else 0)
 
 

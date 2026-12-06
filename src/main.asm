@@ -425,6 +425,12 @@ Start:
     call LoadLevel
     ld a, $FF
     ld [wTabAngle], a
+    ld [wPlace], a
+    ld [wPlace + 1], a
+    ld a, LOW(HY_HEAD0)
+    ld [wHead], a
+    ld a, HIGH(HY_HEAD0)
+    ld [wHead + 1], a
     ; an empty display list to show until the first frame is ready
     ld a, 1                     ; both display lists: the fixed palettes, and the status bar's line
     ROMBANK
@@ -631,6 +637,45 @@ IF DEF(DEBUG_DL)
 ENDC
     ld a, [wLCDC]
     ldh [rLCDC], a
+    ld a, $20                   ; the pad; turning is the scroll register alone
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    cpl
+    and $0F
+    ldh [hJoy], a
+    ld b, a
+    ld a, $30
+    ldh [rP1], a
+    ld a, [wTest]
+    or a
+    jr nz, .scx
+    ld hl, wHead
+    bit 0, b                    ; right: clockwise, along the strip
+    jr z, .tl
+    ld a, [hl]
+    add 3
+    ld [hl+], a
+    ld a, [hl]
+    adc 0
+    cp 5
+    jr c, .t1
+    sub 5
+.t1 ld [hl-], a
+.tl bit 1, b
+    jr z, .scx
+    ld a, [hl]
+    sub 3
+    ld [hl+], a
+    ld a, [hl]
+    sbc 0
+    jr nc, .t2
+    add 5
+.t2 ld [hl-], a
+.scx
+    ld a, [wHead]
+    sub 80
+    ldh [rSCX], a
     ld a, [wDLCur]
     ld h, a
     ld l, 0
@@ -816,6 +861,8 @@ ENDC
     ld a, [wLCDC]               ; the status bar's tiles are at $9000
     and ~LCDCF_BG8000
     ldh [rLCDC], a
+    xor a
+    ldh [rSCX], a
     res 7, b
 .pal
     ld a, [hl+]
@@ -859,32 +906,31 @@ Main:
     halt
     jr Main
 .run
+    push af
+    call HeadAngle
+    pop af
     or a
     call z, Move
-    call RenderFrame
-    ld a, 4
-    ld [wPhase], a
-    ld a, 1
-    ROMBANK
-    call Finalize
-    ld a, 6
-    ld [wPhase], a
-.wp ld a, [wPresent]
-    or a
-    jr z, .go
+.wp ld a, [wPresent]            ; the last map still to be copied: it is not ours to write yet
+    cp 2
+    jr nz, .go
     halt
     jr .wp
 .go
-    ld a, 5
+    ld a, 1
     ld [wPhase], a
-    call Classify
+    call RenderHybrid
+    ld a, 6
+    ld [wPhase], a
+.wq ld a, [wPresent]
+    or a
+    jr z, .set
+    halt
+    jr .wq
+.set
     xor a
     ld [wPhase], a
-    ld a, [wDynStart]
-    ld [wUpPos], a
-    ld a, [wDynCount]
-    ld [wUpLeft], a
-    ld a, 1
+    ld a, 2
     ld [wPresent], a
     ld hl, wFrames
     inc [hl]
@@ -897,15 +943,6 @@ Main:
 
 ; the pad: turn, walk
 Move:
-    ld a, $20
-    ldh [rP1], a
-    ldh a, [rP1]
-    ldh a, [rP1]
-    cpl
-    and $0F
-    ldh [hJoy], a
-    ld a, $30
-    ldh [rP1], a
     ld a, [wFrameTicks]
     or a
     jr nz, .t1
@@ -920,17 +957,7 @@ Move:
     ld a, b
     add a
     ld d, a
-    bit 1, c                    ; left
-    jr z, .nl
-    ldh a, [hAngle + 1]
-    add d
-    ldh [hAngle + 1], a
-.nl bit 0, c                    ; right
-    jr z, .nr
-    ldh a, [hAngle + 1]
-    sub d
-    ldh [hAngle + 1], a
-.nr ld a, c
+    ld a, c                     ; (turning is the interrupt's: 60 times a second)
     and $0C
     ret z
     ; walking: 5 units per VBlank, in steps of 10
@@ -1048,6 +1075,7 @@ Move:
 INCLUDE "src/math.asm"
 INCLUDE "src/render.asm"
 INCLUDE "src/collide.asm"
+INCLUDE "src/near.asm"
 
 SinTable:
     INCBIN "build/sin.bin"

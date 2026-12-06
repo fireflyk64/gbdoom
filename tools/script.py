@@ -16,8 +16,9 @@ MARGIN = math.radians(8)
 HALF = math.radians(45 + 22.5)
 
 
-def build(lv, P):
-    """-> per subsector, 8 scripts (bytes)"""
+def build(lv, P, half=HALF, reach=None):
+    """-> per subsector, 8 scripts (bytes).  half: half the view's width plus half a direction's;
+    reach: leave out the segs further than this from all of the subsector"""
     polys = pvsmod.subsector_polys(lv)
     out = []
     nseg = len(lv.segs)
@@ -29,6 +30,12 @@ def build(lv, P):
             poly = [lv.vertexes[lv.segs[i]['v1']] for i in range(first, first + cnt)]
         pts = pvsmod.sample_points(lv, ss, polys[ss], step=48.0) + list(poly)
         segs = P[ss][0]
+        if reach is not None:
+            def dist(i, p):
+                ex, ey = B[i][0] - A[i][0], B[i][1] - A[i][1]
+                t = min(1, max(0, ((p[0] - A[i][0]) * ex + (p[1] - A[i][1]) * ey) / (ex * ex + ey * ey)))
+                return math.hypot(A[i][0] + t * ex - p[0], A[i][1] + t * ey - p[1])
+            segs = {i for i in segs if min(dist(i, p) for p in pts) < reach}
         # which directions can each seg be seen in?
         dirs = {}
         for i in segs:
@@ -43,8 +50,8 @@ def build(lv, P):
                     c = o * math.pi / 4
                     lo = (a1 - c + math.pi) % (2 * math.pi) - math.pi      # the arc's start relative to the direction
                     lo, hi = (lo, lo + d) if d >= 0 else (lo + d, lo)
-                    if near or (lo <= HALF + MARGIN and hi >= -HALF - MARGIN) or (lo - 2 * math.pi <= HALF + MARGIN and hi - 2 * math.pi >= -HALF - MARGIN) \
-                            or (lo + 2 * math.pi <= HALF + MARGIN and hi + 2 * math.pi >= -HALF - MARGIN):
+                    if near or (lo <= half + MARGIN and hi >= -half - MARGIN) or (lo - 2 * math.pi <= half + MARGIN and hi - 2 * math.pi >= -half - MARGIN) \
+                            or (lo + 2 * math.pi <= half + MARGIN and hi + 2 * math.pi >= -half - MARGIN):
                         m |= 1 << o
                 if m == 255:
                     break
