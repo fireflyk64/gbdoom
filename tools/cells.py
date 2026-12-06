@@ -27,14 +27,15 @@ def classify(img):
         c = [img[band * 8 + r][col] for r in range(8)]
         return c[0] if len(set(c)) == 1 else None
     out = []
+    ncx = len(img[0]) // 4
     for cy in range(16):
         row = []
-        for cx in range(20):
+        for cx in range(ncx):
             px = [[img[cy * 8 + r][cx * 4 + c] for r in range(8)] for c in range(4)]      # px[col][row]
             ids = {v for col in px for v in col}
             if len(ids) == 1:
                 b = px[0][0]
-                right = cx < 19 and plain(4 * cx + 4, cy) not in (None, b)
+                right = cx < ncx - 1 and plain(4 * cx + 4, cy) not in (None, b)
                 below = cy < 15 and plain(4 * cx, cy + 1) not in (None, b)
                 row.append(('S', b & 3, (1 if right else 0) | (2 if below else 0)))
                 continue
@@ -68,9 +69,10 @@ def classify(img):
 
 def shown(cells, junc):
     """-> 128 rows of 160 of 0 white, 1, 2 greys, 3 black.  junc: junction.learn()'s tiles and table"""
-    img = [[0] * 160 for _ in range(128)]
+    ncx = len(cells[0])
+    img = [[0] * (8 * ncx) for _ in range(128)]
     for cy in range(16):
-        for cx in range(20):
+        for cx in range(ncx):
             c = cells[cy][cx]
             if c[0] == 'S':
                 pal = PALETTES[7] if not c[2] else PALETTES[FILLPAL[c[1]]]
