@@ -69,6 +69,10 @@ all over the level, and compares every column's runs and every pixel of the scre
   columns (the note's own proposal: it replaces the columns, the bands and most of the cells' work); the
   visible walls of each subsector listed in order at build time, instead of the BSP walk; division and
   rotation from tables; perhaps a smaller view.
+- Precomputed panoramas (an experiment, in Python only): `tools/pano.py` makes the whole turn seen from a place
+  as one picture; `tools/panolab.py WAD LEVEL walk.gif` measures, against true views, showing the nearest stored
+  panorama, sliding and stretching it with the scroll registers, and a hybrid: walls nearer than R drawn in
+  real time over a panorama of the far things only, stored on a much coarser grid.
 - The game: doors and lifts (sector heights are already read from RAM), things as sprites, the status bar,
   the weapon, sound. The GPL Doom source's play code (`p_*.c`) would be ported on top of this renderer.
 - Levels bigger than E1M1's order of size need the visibility precomputation made faster.

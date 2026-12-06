@@ -1,77 +1,63 @@
-"""Experiment: the whole turn seen from a place as one wide picture (a panorama, 640 pixels = 360 degrees), made
-at build time; the Game Boy would then scroll it to turn and swap it to move.  This measures what that costs:
-python3 tools/pano.py WAD LEVEL out.png"""
-import sys, math, random, collections
-sys.path.insert(0, 'tools')
+"""Panoramas: the whole turn seen from a place as one wide picture (640 pixels = 360 degrees), made at build
+time.  The Game Boy would scroll it to turn and swap it to move.  This is the picture maker (rays, in C)."""
+import os, sys, math, ctypes, subprocess
 import numpy as np
-from PIL import Image
-from wad import Wad
-from level import compile_level
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 from engine import Renderer
-import cells, junction, pvs as pvsmod
+import pvs as pvsmod
 
 NC = 320                 # columns round the circle, 2 pixels each
 K = 160 / (math.pi / 2)  # pixels per radian (and per unit of slope, up and down)
 H = 128
 
 
+def _lib():
+    so = os.path.join(HERE, '..', 'build', 'pano.so'); src = os.path.join(HERE, 'pano.c')
+    if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+        os.makedirs(os.path.dirname(so), exist_ok=True)
+        subprocess.check_call(['cc', '-O2', '-shared', '-fPIC', '-o', so, src, '-lm'])
+    return ctypes.CDLL(so)
+
+
 class Pano:
     def __init__(self, lv):
         self.lv = lv
-        V = np.array(lv.vertexes, dtype=float)
-        self.A = V[[s['v1'] for s in lv.segs]]; self.B = V[[s['v2'] for s in lv.segs]]
-        self.E = self.B - self.A
-        th = (np.arange(NC) + 0.5) * 2 * math.pi / NC
-        self.D = np.stack([np.cos(th), -np.sin(th)], axis=1)      # clockwise, as the screen goes left to right
         self.R = Renderer(lv)
+        V = lv.vertexes
+        self.seg = np.array([[V[s['v1']][0], V[s['v1']][1], V[s['v2']][0] - V[s['v1']][0], V[s['v2']][1] - V[s['v1']][1]]
+                             for s in lv.segs], dtype=np.float64)
+        self.segi = np.array([[s['front'], s['back'], s['ucol'], s['lcol'], s['mcol']] for s in lv.segs], dtype=np.int32)
+        self.sect = np.array([[s['floor'], s['ceil'], int(s['sky']), s['fcol'], s['ccol']] for s in lv.sectors], dtype=np.int32)
+        self.lib = _lib()
+        th = (np.arange(NC) + 0.5) * 2 * math.pi / NC             # column 0 looks east; then clockwise
+        self.dir = np.ascontiguousarray(np.stack([np.cos(th), -np.sin(th)], axis=1))
+        self.vs = np.full(NC, K)
 
-    def render(self, px, py):
-        """-> H rows of NC surface bytes"""
-        lv = self.lv
-        viewz = lv.sectors[self.R.sector_at(int(px), int(py))]['floor'] + 41
-        rx = self.A[:, 0] - px; ry = self.A[:, 1] - py
-        den = self.D[:, 0:1] * self.E[None, :, 1] - self.D[:, 1:2] * self.E[None, :, 0]          # rays x segs
-        with np.errstate(divide='ignore', invalid='ignore'):
-            t = (rx * self.E[:, 1] - ry * self.E[:, 0])[None, :] / den
-            u = (rx[None, :] * self.D[:, 1:2] - ry[None, :] * self.D[:, 0:1]) / den
-        hit = (t > 0.5) & (u >= 0) & (u < 1) & (den > 0)          # den > 0: seen from the seg's front
-        img = np.zeros((H, NC), dtype=np.uint8)
-        for k in range(NC):
-            idx = np.nonzero(hit[k])[0]
-            idx = idx[np.argsort(t[k, idx])]
-            ct, cb = 0, H
-            col = img[:, k]
-            for i in idx:
-                if ct >= cb:
-                    break
-                sg = lv.segs[i]; fs = lv.sectors[sg['front']]
-                sc = K / t[k, i]
+    def _cast(self, px, py, dirs, vs, viewz=None, tmin=0.01, tmax=0.0):
+        n = len(vs)
+        out = np.zeros((n, H), dtype=np.uint8); depth = np.zeros(n, dtype=np.float32)
+        if viewz is None:
+            viewz = self.lv.sectors[self.R.sector_at(int(math.floor(px)), int(math.floor(py)))]['floor'] + 41
+        p = lambda a: a.ctypes.data_as(ctypes.c_void_p)
+        self.lib.cast(len(self.seg), p(self.seg), p(self.segi), p(self.sect), ctypes.c_double(px), ctypes.c_double(py),
+                      ctypes.c_double(viewz), n, p(dirs), p(vs), H, p(out), p(depth),
+                      ctypes.c_double(tmin), ctypes.c_double(tmax))
+        return np.ascontiguousarray(out.T), depth
 
-                def row(h):
-                    return int(min(max(math.floor(64.5 - (h - viewz) * sc + 0.5), 0), H))
-                fc, ff = fs['ceil'], fs['floor']
-                bs = lv.sectors[sg['back']] if sg['back'] >= 0 else None
-                if bs and fs['sky'] and bs['sky']:
-                    fc = bs['ceil']
-                yl = min(max(row(fc), ct), cb); yh = min(max(row(ff), yl), cb)
-                if fc > viewz or fs['sky']:
-                    col[ct:yl] = fs['ccol']
-                if ff < viewz:
-                    col[yh:cb] = fs['fcol']
-                if bs is None or bs['ceil'] <= ff or bs['floor'] >= fc or bs['ceil'] <= bs['floor']:
-                    if bs is None:
-                        col[yl:yh] = sg['mcol']
-                    else:
-                        m = min(max(row(bs['ceil']), yl), yh); col[yl:m] = sg['ucol']
-                        m2 = max(min(row(bs['floor']), yh), m); col[m2:yh] = sg['lcol']
-                    ct = cb
-                    break
-                ct, cb = yl, yh
-                if bs['ceil'] < fc:
-                    m = min(max(row(bs['ceil']), yl), yh); col[yl:m] = sg['ucol']; ct = m
-                if bs['floor'] > ff:
-                    m = max(min(row(bs['floor']), yh), ct); col[m:yh] = sg['lcol']; cb = m
-        return img.tolist()
+    def render(self, px, py, viewz=None, tmin=0.01, tmax=0.0):
+        """-> (H rows of NC surface bytes, per column how far the wall that ends it is).
+        tmin: leave out all that is nearer; tmax: stop there, 255 where more would show"""
+        return self._cast(px, py, self.dir, self.vs, viewz, tmin, tmax)
+
+    def persp(self, px, py, angle):
+        """the flat 80-column view the real-time renderer draws (engine.py), for checking this against it"""
+        a = ((angle >> 6) & 1023) * 2 * math.pi / 1024
+        f = np.array([math.cos(a), math.sin(a)]); r = np.array([math.sin(a), -math.cos(a)])
+        tx = (np.arange(80) + 0.5 - 40) / 40
+        d = f[None, :] + tx[:, None] * r[None, :]
+        ln = np.hypot(d[:, 0], d[:, 1])
+        return self._cast(px, py, np.ascontiguousarray(d / ln[:, None]), 80 * ln)[0]
 
 
 def standable(lv, R, G):
@@ -108,42 +94,16 @@ def standable(lv, R, G):
     return sorted(set(out))
 
 
-def encode(cl):
-    """bytes a panorama would take: per column of 16 cells, runs of equal cells; identical columns stored once"""
-    cols = []
-    for cx in range(len(cl[0])):
-        runs = []
-        for cy in range(16):
-            c = cl[cy][cx]
-            if runs and runs[-1][0] == c:
-                runs[-1][1] += 1
-            else:
-                runs.append([c, 1])
-        cols.append(tuple((c, n) for c, n in runs))
-    uniq = set(cols)
-    return len(cols) + sum(1 + 2 * len(r) + sum(1 for c, n in r if n > 1) for r in uniq), len(uniq)
-
-
 if __name__ == '__main__':
-    wad = Wad(sys.argv[1]); lv = compile_level(wad, sys.argv[2])
-    Pn = Pano(lv); R = Pn.R
-    J = junction.learn(lv, R, pvsmod.compute(lv))
-    for G in (8, 12, 16, 24):
-        print(f'grid of {G} units: {len(standable(lv, R, G))} places to stand')
-    pts = standable(lv, R, 16)
-    rnd = random.Random(3); sample = rnd.sample(pts, 40)
-    tot = 0; kinds = collections.Counter(); ucols = 0
-    for i, (x, y) in enumerate(sample):
-        cl = cells.classify(Pn.render(x, y))
-        b, u = encode(cl); tot += b; ucols += u
-        for row in cl:
-            for c in row:
-                kinds[c[0]] += 1
-    n = len(sample)
-    print(f'a panorama: {tot / n:.0f} bytes on average ({ucols / n:.0f} different columns of 80); cells: ' + ', '.join(f'{k} {v / n:.0f}' for k, v in kinds.items()))
-    RGB = [(248, 248, 248), (168, 168, 168), (96, 96, 96), (0, 0, 0)]
-    sheet = Image.new('RGB', (640, 3 * 132), (60, 0, 60))
-    for i, (x, y) in enumerate([(lv.start[0], lv.start[1])] + sample[:2]):
-        sh = cells.shown(cells.classify(Pn.render(x, y)), J)
-        t = Image.new('RGB', (640, 128)); t.putdata([RGB[v] for r in sh for v in r]); sheet.paste(t, (0, i * 132))
-    sheet.resize((1280, 3 * 264), Image.NEAREST).save(sys.argv[3])
+    from wad import Wad
+    from level import compile_level
+    import check
+    lv = compile_level(Wad(sys.argv[1]), sys.argv[2])
+    P = Pano(lv)
+    tot = bad = 0
+    for x, y, a in check.views(lv, P.R, 40):
+        P.R.render(x, y, a)
+        ref = np.array(P.R.image()); got = P.persp(x, y, a)
+        d = int((ref != got).sum()); tot += ref.size; bad += d
+        print(x, y, a, f'{100 * d / ref.size:.2f}% differ')
+    print(f'{100 * bad / tot:.2f}% of pixels differ from engine.py')
