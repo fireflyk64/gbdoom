@@ -55,30 +55,6 @@ SsecPtr:                        ; hl = subsector -> hl = first seg (2), count (1
     add hl, hl
     set 6, h
     ret
-; z: the player's subsector cannot see item de of the mask at hl (a pointer in HRAM).  Keeps de
-PvsTest:
-    ldh a, [hPvsBank]
-    ROMBANK
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ld b, d
-    ld c, e
-    srl b
-    rr c
-    srl b
-    rr c
-    srl b
-    rr c
-    add hl, bc
-    ld a, e
-    and 7
-    add LOW(BitTab)
-    ld c, a
-    ld b, HIGH(BitTab)
-    ld a, [bc]
-    and [hl]
-    ret
 VertexFetch:                    ; hl = vertex -> bc = x, de = y
     ld a, h
     swap a
@@ -288,83 +264,15 @@ RenderFrame::
 .sp ld hl, MULS << 8
     call BuildMul
 .tabsok
-    ; the view's two edges as lines through the player: a point is inside the left one when
-    ; (cos + sin) dx + (sin - cos) dy >= 0, the right one when (cos - sin) dx + (sin + cos) dy >= 0 (halved here)
-    ldh a, [hCos]
-    ld e, a
-    ldh a, [hCos + 1]
-    ld d, a
-    ldh a, [hSin]
-    ld c, a
-    ldh a, [hSin + 1]
-    ld b, a
-    ld h, d
-    ld l, e
-    add hl, bc
-    sra h
-    rr l
-    ld a, l
-    ld [wFrLa], a
-    ld [wFrRb], a
-    ld a, h
-    ld [wFrLa + 1], a
-    ld [wFrRb + 1], a
-    ld a, c
-    sub e
-    ld l, a
-    ld a, b
-    sbc d
-    ld h, a
-    sra h
-    rr l
-    ld a, l
-    ld [wFrLb], a
-    ld a, h
-    ld [wFrLb + 1], a
-    ld a, e
-    sub c
-    ld l, a
-    ld a, d
-    sbc b
-    ld h, a
-    sra h
-    rr l
-    ld a, l
-    ld [wFrRa], a
-    ld a, h
-    ld [wFrRa + 1], a
     call FindSubsector          ; the eye is 41 above the floor it stands on
+    ld a, l
+    ld [wSsec], a
+    ld a, h
+    ld [wSsec + 1], a
     call SsecPtr
     ld a, [hl+]
-    ld e, a
-    ld a, [hl+]
-    ld d, a
-    inc hl
-    ldh a, [hBkPvs]
-    add [hl]
-    ldh [hPvsBank], a
-    inc hl
-    ld a, [hl+]
     ld h, [hl]
-    ld l, a                     ; the row: nodes, then subsectors, then segs
-    ld a, l
-    ldh [hPvsNode], a
-    ld a, h
-    ldh [hPvsNode + 1], a
-    ld a, [wPvsOffS]
-    add l
-    ldh [hPvsSsec], a
-    ld a, [wPvsOffS + 1]
-    adc h
-    ldh [hPvsSsec + 1], a
-    ld a, [wPvsOffG]
-    add l
-    ldh [hPvsSeg], a
-    ld a, [wPvsOffG + 1]
-    adc h
-    ldh [hPvsSeg + 1], a
-    ld h, d
-    ld l, e
+    ld l, a
     call SegPtr
     ld bc, 4
     add hl, bc
@@ -396,24 +304,70 @@ RenderFrame::
     jr nz, .ic
     ld a, NCOL
     ldh [hOpen], a
-    ld hl, wBspStack
-    ld a, [wNNodes]
+    ; the draw script for this subsector and this eighth of a turn (tools/script.py)
+    ldh a, [hAngle + 1]
+    add $10
+    swap a
+    rrca
+    and 7
+    ld c, a
+    ld hl, wSsec
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld b, 0
+    add hl, bc                  ; subsector * 8 + direction: a 4-byte entry each
+    ld a, h
+    swap a
+    and $0F
+    ld b, a
+    ld a, [wBkScrT]
+    call Ptr4
+    ld a, [wBkScr]
+    add [hl]
+    ld [wScrBank], a
+    inc hl
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, [wScrBank]
+    ROMBANK
+    ld a, [hl+]                 ; its length, then its words
     ld e, a
-    ld a, [wNNodes + 1]
+    ld a, [hl+]
     ld d, a
-    dec de
-    ld a, e
-    ld [hl+], a
-    ld a, d
-    ld [hl+], a
+    ld a, l
+    ld [wScrPtr], a
+    ld a, h
+    ld [wScrPtr + 1], a
+    add hl, de
+    ld a, l
+    ld [wScrEnd], a
+    ld a, h
+    ld [wScrEnd + 1], a
+    ld hl, wBspStack
     ld a, l
     ldh [hBspSP], a
     ld a, h
     ldh [hBspSP + 1], a
-.loop
+.next
     ldh a, [hOpen]
     or a
     jp z, .done
+    ld hl, wScrPtr
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, [wScrEnd]
+    cp l
+    jr nz, .word
+    ld a, [wScrEnd + 1]
+    cp h
+    jr nz, .word
+    ; the end of this stretch: on to the one waiting, if any
     ldh a, [hBspSP]
     ld l, a
     ldh a, [hBspSP + 1]
@@ -423,126 +377,106 @@ RenderFrame::
     jr nz, .pop
     ld a, h
     cp HIGH(wBspStack)
-    jr z, .done
+    jp z, .done
 .pop
+    ld de, wScrEnd + 1
+    REPT 4
     dec hl
-    ld d, [hl]
-    dec hl
-    ld e, [hl]
+    ld a, [hl]
+    ld [de], a
+    dec de
+    ENDR
     ld a, l
     ldh [hBspSP], a
     ld a, h
     ldh [hBspSP + 1], a
-    bit 7, d
-    jr nz, .subsector
-    ld hl, hPvsNode
-    call PvsTest
-    jr z, .loop
-    ld h, d
-    ld l, e
-    call NodePtr
-    ld a, l
-    ld [wNodeRec], a
-    ld a, h
-    ld [wNodeRec + 1], a
-    call NodeSide
-    ld [wSide], a
-    xor 1                       ; the far side goes under the near side
-    call .child
-    ld a, [wSide]
-    call .child
-    jp .loop
-.child                          ; a = 0 (right) or 1 (left): onto the stack unless its box is out of view
-    ld c, a
-    ld hl, wNodeRec
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ld a, c
-    add a
-    add 8
-    add l
-    ld l, a                     ; (a record does not cross a page)
+    jr .next
+.word
+    ld a, [wScrBank]
+    ROMBANK
     ld a, [hl+]
     ld e, a
-    ld d, [hl]
-    ld a, [wSide]               ; the side the player is on is not worth the test
-    cp c
-    jr z, .cpush
-    push de
-    ld a, c
-    add a
-    add a
-    add a
-    add 16
-    ld c, a
+    ld a, [hl+]
+    ld d, a
+    bit 7, d
+    jr nz, .test
     ld a, l
-    and $E0
-    add c
-    ld l, a
-    ld de, wBox
-    ld b, 8
-.cb ld a, [hl+]
-    ld [de], a
-    inc de
-    dec b
-    jr nz, .cb
-    call BoxOutside
-    pop de
-    ret c
-.cpush
-    ldh a, [hBspSP]
+    ld [wScrPtr], a
+    ld a, h
+    ld [wScrPtr + 1], a
+    ld h, d
+    ld l, e
+    call DrawSeg
+    jr .next
+.test                           ; a node whose line crosses the subsector: its two sides, nearer first
+    res 7, d
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a                     ; A's length
+    push de
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a                     ; B's length
+    ld a, l
+    ld [wScrPtr], a             ; A's start
+    ld a, h
+    ld [wScrPtr + 1], a
+    add hl, bc
+    ld a, l
+    ld [wScrAE], a              ; A's end, B's start
+    ld a, h
+    ld [wScrAE + 1], a
+    add hl, de
+    ld a, l
+    ld [wScrBE], a
+    ld a, h
+    ld [wScrBE + 1], a
+    pop hl
+    call NodePtr
+    call NodeSide
+    or a
+    jp z, .next                 ; right of it: A then B, as they lie
+    ldh a, [hBspSP]             ; left: B, then A, then what follows B
     ld l, a
     ldh a, [hBspSP + 1]
     ld h, a
-    ld a, e
+    ld a, [wScrBE]
     ld [hl+], a
-    ld a, d
+    ld a, [wScrBE + 1]
+    ld [hl+], a
+    ld a, [wScrEnd]
+    ld [hl+], a
+    ld a, [wScrEnd + 1]
+    ld [hl+], a
+    ld a, [wScrPtr]
+    ld [hl+], a
+    ld a, [wScrPtr + 1]
+    ld [hl+], a
+    ld a, [wScrAE]
+    ld [hl+], a
+    ld a, [wScrAE + 1]
     ld [hl+], a
     ld a, l
     ldh [hBspSP], a
     ld a, h
     ldh [hBspSP + 1], a
-    ret
+    ld hl, wScrAE
+    ld a, [hl+]
+    ld [wScrPtr], a
+    ld a, [hl]
+    ld [wScrPtr + 1], a
+    ld hl, wScrBE
+    ld a, [hl+]
+    ld [wScrEnd], a
+    ld a, [hl]
+    ld [wScrEnd + 1], a
+    jp .next
 .done
     ld a, 1
     ldh [rSVBK], a
     ret
-.subsector
-    res 7, d
-    ld hl, hPvsSsec
-    call PvsTest
-    jp z, .loop
-    ld h, d
-    ld l, e
-    call SsecPtr
-    ld a, [hl+]
-    ld [wSegIdx], a
-    ld a, [hl+]
-    ld [wSegIdx + 1], a
-    ld a, [hl]
-    ld [wSegLeft], a
-.segs
-    ld hl, wSegIdx
-    ld a, [hl+]
-    ld d, [hl]
-    ld e, a
-    inc de
-    ld a, d
-    ld [hl-], a
-    ld [hl], e
-    dec de
-    ld hl, hPvsSeg
-    call PvsTest
-    jr z, .noseg
-    ld h, d
-    ld l, e
-    call DrawSeg
-.noseg
-    ld hl, wSegLeft
-    dec [hl]
-    jr nz, .segs
-    jp .loop
 
 ; ---------------------------------------------------------------- a vertex in view space
 ; hl = vertex, de = where its 11 bytes go (flags, tx, tz, sx, s)
@@ -2057,117 +1991,6 @@ EmitBot:
 .out
     pop bc
     pop hl
-    ret
-
-; carry: the box wBox (top, bottom, left, right: map units) is wholly outside one of the view's two edges.
-; In units of 64, rounded so as never to call a box outside that is not.
-BoxOutside:
-    ld hl, wFrLa
-    call .plane
-    ret c
-    ld hl, wFrRa
-.plane                          ; hl -> a, b (words): is a x + b y < 0 at the box's corner furthest along (a, b)?
-    ld a, [hl+]
-    ld c, a
-    ld a, [hl+]
-    ld b, a
-    push hl
-    ld hl, wBox + 4             ; left
-    bit 7, b
-    jr nz, .x
-    inc hl                      ; right
-    inc hl
-.x  ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ldh a, [hPX]
-    ld e, a
-    ldh a, [hPX + 1]
-    ld d, a
-    ld a, l
-    sub e
-    ld l, a
-    ld a, h
-    sbc d
-    ld h, a
-    call .term
-    pop hl
-    jr c, .in
-    push de
-    ld a, [hl+]
-    ld c, a
-    ld b, [hl]
-    ld hl, wBox + 2             ; bottom
-    bit 7, b
-    jr nz, .y
-    dec hl                      ; top
-    dec hl
-.y  ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ldh a, [hPY]
-    ld e, a
-    ldh a, [hPY + 1]
-    ld d, a
-    ld a, l
-    sub e
-    ld l, a
-    ld a, h
-    sbc d
-    ld h, a
-    call .term
-    pop hl
-    jr c, .in
-    add hl, de
-    bit 7, h
-    jr z, .in
-    scf
-    ret
-.in or a
-    ret
-; de = bc (a coefficient, -181..181) * hl / 64, hl rounded away from where the coefficient points;
-; carry: hl is too far to say
-.term
-    ld a, h
-    add 30
-    cp 60
-    jr nc, .far
-    add hl, hl
-    add hl, hl
-    ld a, h                     ; floor(hl / 64)
-    bit 7, b
-    jr nz, .neg
-    inc a
-    jr .mul
-.neg
-    ld l, a
-    xor a
-    sub c
-    ld c, a
-    ld a, l
-.mul
-    ld l, b                     ; the product's sign
-    bit 7, a
-    jr z, .xp
-    cpl
-    inc a
-    ld h, a
-    ld a, l
-    xor $80
-    ld l, a
-    ld a, h
-.xp ld b, a
-    push hl
-    call Mul8x8
-    pop hl
-    bit 7, l
-    jr z, .tdone
-    NEG_DE
-.tdone
-    or a
-    ret
-.far
-    scf
     ret
 
 ; the table at hl (a page of low bytes, then a page of high bytes): n * de for n = 0..255 (de = 0..256)

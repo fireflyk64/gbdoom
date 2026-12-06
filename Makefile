@@ -6,7 +6,7 @@ WAD   ?= doom1.wad
 LEVEL ?= E1M1
 PY    ?= python3
 SRC = src/main.asm src/math.asm src/render.asm src/collide.asm src/present.asm
-TOOLS = tools/mkdata.py tools/level.py tools/wad.py tools/atlas.py tools/pvs.py tools/pvs.c
+TOOLS = tools/mkdata.py tools/level.py tools/wad.py tools/atlas.py tools/pvs.py tools/pvs.c tools/script.py tools/junction.py tools/cells.py tools/engine.py
 
 all: build/gbdoom.gbc
 

@@ -191,6 +191,14 @@ wFrRb:: dw
 wBkLine:: db
 wBkBmap:: db
 wBkJunc:: db
+wBkScrT:: db                    ; the draw scripts: their table's bank, their first bank
+wBkScr:: db
+wSsec:: dw                      ; the subsector the player is in
+wScrBank:: db
+wScrPtr:: dw
+wScrEnd:: dw
+wScrAE:: dw
+wScrBE:: dw
 wPlayerZ:: dw                   ; the floor the player stands on
 wNX:: dw                        ; where the player would step to
 wNY:: dw
@@ -575,6 +583,10 @@ LoadLevel:
     ld [wBkBmap], a
     ld a, [hl+]
     ld [wBkJunc], a
+    ld a, [hl+]
+    ld [wBkScrT], a
+    ld a, [hl+]
+    ld [wBkScr], a
     ld de, wColors
     ld bc, 128
     call Copy

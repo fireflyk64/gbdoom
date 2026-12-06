@@ -5,7 +5,7 @@ from wad import Wad
 from level import compile_level
 import atlas
 import pvs as pvsmod
-import cells, junction
+import cells, junction, script
 from engine import Renderer
 
 OUT = 'build'
@@ -98,10 +98,8 @@ def level_bins(lv):
         for i in items:
             m[i >> 3] |= 1 << (i & 7)
         return bytes(m)
-    rows = [mask(nodes, nb) + mask(sss, sb) + mask(segs, gb) for segs, sss, nodes in P]
-    pvsbins = [b''.join(rows[o:o + per]) for o in range(0, len(rows), per)]
-    ssec = b''.join(struct.pack('<HBBHxx', first, cnt, i // per, 0x4000 + (i % per) * rs)
-                    for i, (cnt, first) in enumerate(lv.ssectors))
+    pvsbins = []
+    ssec = b''.join(struct.pack('<HBBHxx', first, cnt, 0, 0) for cnt, first in lv.ssectors)
     nodes = bytearray()
     for (x, y, dx, dy, r, l), (rb, lb) in zip(lv.nodes, lv.node_bbox):
         if dx == 0:
@@ -176,6 +174,26 @@ def main():
     for o in range(0, len(J[1]), 16384):
         w(f'lv_junc{o // 16384}.bin', J[1][o:o + 16384])
         asm.append(f'SECTION "lv_junc{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_junc{o // 16384}.bin"')
+        bank += 1
+    # the draw scripts: a table of (bank, address) per subsector and direction, then the scripts, each whole in a bank
+    S = script.build(lv, pvsmod.compute(lv))
+    table = bytearray(); banks = [bytearray()]
+    for scripts in S:
+        for sc in scripts:
+            body = struct.pack('<H', len(sc)) + sc
+            if len(banks[-1]) + len(body) > 16384:
+                banks.append(bytearray())
+            table += struct.pack('<BHx', len(banks) - 1, 0x4000 + len(banks[-1]))
+            banks[-1] += body
+    hdr += bytes([bank])
+    for o in range(0, len(table), 16384):
+        w(f'lv_scrt{o // 16384}.bin', table[o:o + 16384])
+        asm.append(f'SECTION "lv_scrt{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_scrt{o // 16384}.bin"')
+        bank += 1
+    hdr += bytes([bank])
+    for i, data in enumerate(banks):
+        w(f'lv_scr{i}.bin', data)
+        asm.append(f'SECTION "lv_scr{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_scr{i}.bin"')
         bank += 1
     cols = bytearray()
     for r, g, b in lv.colors + [(0, 0, 0)] * (64 - len(lv.colors)):
