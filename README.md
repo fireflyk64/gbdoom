@@ -34,9 +34,9 @@ renderer in Python, in the Game Boy's integer arithmetic; `src/near.asm` is the 
 - **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`.
 - The map is double buffered and swapped in VBlank. Nothing is done per scan line but the status bar's split.
 
-The earlier renderer (BSP walk, columns of runs, cells classified from columns: `tools/engine.py`,
-`tools/cells.py`, `src/render.asm`, `src/present.asm`) is still in the tree: the build uses it to make the far
-panoramas' cells and the junction tiles, and the ROM no longer calls it.
+The earlier renderer (BSP walk, columns of runs, cells classified from columns) is still in the tree in
+Python (`tools/engine.py`, `tools/cells.py`): the build uses it to make the far panoramas' cells and the
+junction tiles. Its assembly is gone from the ROM but for the helpers in `src/render.asm`.
 
 ## Checked against a reference
 
@@ -60,8 +60,9 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
 
 - Speed: `tools/pcprof.cjs` (samples the program counter) shows no hot spot: an average view considers 48
   walls, draws 14, and walks 54 wall cell-columns for a 24-column window, at about 2,900 cycles each all told.
-  To do: the per-column bookkeeping cut down (one table giving all of an edge's cells for a column; the
-  walls' zones worked out at build time for sectors that never move); edge rows at every other cell boundary.
+  Tried and not kept: a table giving all of an edge's cells for a cell column in one lookup (it replaced the
+  per-cell tile lookups, and cost as much to index as they did). What is left is fewer wall cell-columns
+  (a narrower view, a shorter near radius) or coarser ones.
 - Look: thin things (two edges in one cell) come out as a line; an edge exactly on a cell boundary loses its
   outline; while walking the two halves of the window are of different moments, which shows as a seam down
   the middle; the far panorama is held still between places (sliding and stretching it with the scroll registers
