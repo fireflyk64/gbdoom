@@ -67,6 +67,11 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
   moves a whole place at a time there. Backed out after play: the level stopped reading as one place.
 - `tools/playcheck.py` plays at random (walking, turning, stopping) and compares the map the ROM has drawn at
   each stop with the reference's for where the player stands: 60 of 60 stops the same.
+- Denser places, an experiment (`tools/dense.py`, Python only): the jumps from picture to picture near walls
+  are the 22-unit grid's (the same in every build). A place every 11 units, with today's as key places: 32,284
+  places, 13.5 MB each on its own; 7.8 MB with each column allowed to be a key place's; 3.9 MB when a column
+  may also be the mean of two key places' either side, rows within one of the prediction count as it, and key
+  places are coded against a neighbouring key. Pixels unlike the true view over a walk: 12.0% today, 7.1%.
 - Ready-made cells (`make TILES=1`, the default): the cell columns where a wall's end falls are the slow ones
   to work out, so each place stores their finished cells (tile and attributes, in runs: about 400 bytes a
   place) and its own picture copies them. `make TILES=0` leaves them out: the level is 3.7 MB, not 7.4, and
