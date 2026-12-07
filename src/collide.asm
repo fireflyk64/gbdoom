@@ -35,6 +35,10 @@ BlockCoord:
 
 ; carry: the player cannot stand at wNX, wNY
 TryMove::
+    xor a
+    ld [wTmFloor], a
+    ld a, $80
+    ld [wTmFloor + 1], a
     ld hl, wNX
     ld a, [hl+]
     ld h, [hl]
@@ -341,14 +345,27 @@ CheckLine:
     pop de
     ret c
     ld a, c                     ; bottom - z > 24?
+    ld [wBot], a
     sub e
     ld l, a
     ld a, b
+    ld [wBot + 1], a
     sbc d
     ld h, a
     ld de, 25
     call CmpS16
     ccf
+    ret c
+    LDW_HL wTmFloor             ; the highest floor the box is over: where he would stand (as Doom's tmfloorz)
+    LDW_DE wBot
+    call CmpS16
+    jr nc, .keep
+    ld a, e
+    ld [wTmFloor], a
+    ld a, d
+    ld [wTmFloor + 1], a
+.keep
+    or a
     ret
 ; a = which side of the line the point (de = x, hl = y) is on (0 or 1)
 .side
@@ -387,6 +404,9 @@ CheckLine:
 ; ---------------------------------------------------------------- lines of sight
 SECTION "sightvars", WRAM0
 wSightMode:: db                 ; not 0: the blocks' lines are tried against a ray, not the box
+wTmFloor:: dw                   ; the highest floor under the box last tried
+wBoxFloor:: dw                  ; ... under the player's box where he is
+wBot: dw
 gRay:: ds 8                     ; from x, y; dx, dy
 gTx:: dw                        ; to
 gTy:: dw

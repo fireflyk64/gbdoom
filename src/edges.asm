@@ -135,6 +135,22 @@ RenderHybrid::
     ldh [hViewZ + 1], a
     ld a, 1
     ldh [rSVBK], a
+    ld a, [wTest]               ; (a view being checked is of where the player was put, as it is)
+    or a
+    jr nz, .zok
+    LDHL16 wPlayerZ             ; ... or the highest floor under his box, if that is higher
+    LDDE16 wBoxFloor
+    call CmpS16
+    jr nc, .zok
+    ld a, e
+    ld [wPlayerZ], a
+    add VIEWZ
+    ldh [hViewZ], a
+    ld a, d
+    ld [wPlayerZ + 1], a
+    adc 0
+    ldh [hViewZ + 1], a
+.zok
     xor a
     ld [nNewPlace], a
     call PlaceEdges

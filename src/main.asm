@@ -212,6 +212,8 @@ wNYf:: db
 wStepX:: ds 3                   ; one step, 16.8
 wStepY:: ds 3
 wSteps:: db
+wSlide:: ds 2
+wSlideLine:: ds 4
 wBoxL:: dw
 wBoxR:: dw
 wBoxB:: dw
@@ -463,6 +465,8 @@ Start:
     dec b
     jr nz, .pb
     call LoadLevel
+    ld a, $80
+    ld [wBoxFloor + 1], a
     call InitGame
     ld a, $FF
     ld [wTabAngle], a
@@ -1078,13 +1082,26 @@ Move:
     call .toy
     call TryMove
     jr nc, .take
+    ld hl, wLine + 4            ; (the line that stopped it: Slide may want it)
+    ld de, wSlideLine
+    REPT 4
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ENDR
     call .tox                   ; along the wall: x alone
     call .keepy
     call TryMove
-    jr nc, .take
-    call .keepx                 ; y alone
+    jr c, .ty
+    call .went
+    jr nz, .take
+.ty call .keepx                 ; y alone
     call .toy
     call TryMove
+    jr c, .sl
+    call .went
+    jr nz, .take
+.sl call Slide                  ; a wall across both ways: along it
     jr c, .stuck
 .take
     ld a, [wNXf]
@@ -1099,10 +1116,34 @@ Move:
     ldh [hPY], a
     ld a, [wNY + 1]
     ldh [hPY + 1], a
+    ld a, [wTmFloor]            ; he stands on the highest floor his box is over, not the one under his middle:
+    ld [wBoxFloor], a           ;   stepping off a ledge, he is on it until all of him is past
+    ld a, [wTmFloor + 1]
+    ld [wBoxFloor + 1], a
 .stuck
     ld hl, wSteps
     dec [hl]
     jr nz, .step
+    ret
+.went                           ; not zero: the place tried is not where he is
+    ld hl, wNXf
+    ldh a, [hPXf]
+    xor [hl]
+    ld b, a
+    ld hl, wNX
+    ldh a, [hPX]
+    xor [hl]
+    or b
+    ld b, a
+    ld hl, wNYf
+    ldh a, [hPYf]
+    xor [hl]
+    or b
+    ld b, a
+    ld hl, wNY
+    ldh a, [hPY]
+    xor [hl]
+    or b
     ret
 .tox
     ld hl, wStepX
@@ -1147,6 +1188,140 @@ Move:
     ld [wNY], a
     ldh a, [hPY + 1]
     ld [wNY + 1], a
+    ret
+
+; every way was stopped: a step of up to 7.5 along the line that stopped the whole step, the way the step leans.
+; Carry: that is stopped too (or the step is square to the line)
+Slide:
+    ld hl, wSlideLine
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a                     ; de, hl = the line's dx, dy: halved until both are under 16
+    ld b, 12
+.sh push hl
+    call .small
+    jr nc, .big
+    ld h, d
+    ld l, e
+    call .small
+    jr nc, .big
+    pop hl
+    jr .ok
+.big
+    pop hl
+    sra h
+    rr l
+    sra d
+    rr e
+    dec b
+    jr nz, .sh
+.ok ld a, e
+    ld [wSlide], a
+    ld a, l
+    ld [wSlide + 1], a
+    ld hl, 0                    ; which way along it: the sign of step . line
+    ld a, [wStepX + 1]
+    ld b, a
+    ld a, [wSlide]
+    call .acc
+    ld a, [wStepY + 1]
+    ld b, a
+    ld a, [wSlide + 1]
+    call .acc
+    ld a, h
+    or l
+    scf
+    ret z
+    bit 7, h
+    jr z, .go
+    ld hl, wSlide
+    xor a
+    sub [hl]
+    ld [hl+], a
+    xor a
+    sub [hl]
+    ld [hl], a
+.go ld a, [wSlide]              ; half of it (it is under 16 each way): true to the line's lie
+    sra a
+    ld e, a
+    ld a, 0
+    rra
+    ld b, a
+    ld a, e
+    rla
+    sbc a
+    ld d, a
+    ldh a, [hPXf]
+    add b
+    ld [wNXf], a
+    ldh a, [hPX]
+    adc e
+    ld [wNX], a
+    ldh a, [hPX + 1]
+    adc d
+    ld [wNX + 1], a
+    ld a, [wSlide + 1]
+    sra a
+    ld e, a
+    ld a, 0
+    rra
+    ld b, a
+    ld a, e
+    rla
+    sbc a
+    ld d, a
+    ldh a, [hPYf]
+    add b
+    ld [wNYf], a
+    ldh a, [hPY]
+    adc e
+    ld [wNY], a
+    ldh a, [hPY + 1]
+    adc d
+    ld [wNY + 1], a
+    jp TryMove
+.small                          ; carry: |hl| < 16
+    bit 7, h
+    jr z, .p
+    ld a, l
+    cpl
+    ld l, a
+    ld a, h
+    cpl
+    ld h, a
+    inc hl
+.p  ld a, h
+    or a
+    ret nz
+    ld a, l
+    cp 16
+    ret
+.acc                            ; hl += b * a, both small and signed
+    or a
+    ret z
+    ld c, a
+    ld a, b
+    bit 7, c
+    jr z, .a1
+    cpl
+    inc a
+    ld b, a
+    ld a, c
+    cpl
+    inc a
+    ld c, a
+.a1 ld a, b
+    ld e, a
+    rla
+    sbc a
+    ld d, a
+.a2 add hl, de
+    dec c
+    jr nz, .a2
     ret
 
 INCLUDE "src/math.asm"
