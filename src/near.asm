@@ -9,7 +9,7 @@ DEF STATE       EQU $D400       ; WRAM bank 1: per map column 16 cells' states
 DEF ACACHE      EQU $A000       ; cart RAM: per vertex, the frame it was worked out in and its angle
 DEF ST_CLOSED   EQU $40         ; $80 | u << 2 | fill: an edge waiting for its other colour (u: it is colour 1)
                                 ; $C0 | side << 2 | n: an upright boundary waiting for its other side
-DEF NWIN        EQU 24          ; cells drawn: the 20 seen and a margin to turn into
+DEF NWIN        EQU 20          ; cells drawn: the 16 or 17 seen and a margin to turn into
 DEF LcosTab     EQU $4800
 DEF ExpTab      EQU $5200
 DEF AtanTab     EQU $6A00
@@ -116,7 +116,7 @@ RenderHybrid::
     di
     LDHL16 wHead
     ei
-    ld bc, 1188                 ; the window: from 92 pixels left of the middle, rounded down to a cell
+    ld bc, 1204                 ; the window: from 76 pixels left of the middle, rounded down to a cell
     add hl, bc
     REPT 3
     srl h
@@ -665,7 +665,7 @@ PlaceFar:
     jr nz, .run
     pop bc                      ; the row's first cells again after its last
     push de
-    ld e, NWIN
+    ld e, FAR_W - 80
 .pad
     ld a, [bc]
     ld [hl], a
@@ -997,12 +997,12 @@ NearSeg:                        ; hl = seg
     jr nc, .ra
     ld bc, 1280
     add hl, bc
-.ra ld a, h                     ; from 832 (half a turn past the window's middle) on: it starts left of the window
-    cp 3
+.ra ld a, h                     ; from half a turn past the window's middle on: it starts left of the window
+    cp HIGH(640 + 8 * NWIN)
     jr c, .in
     jr nz, .wrap
     ld a, l
-    cp $40
+    cp LOW(640 + 8 * NWIN)
     jr c, .in
 .wrap
     ld bc, -1280

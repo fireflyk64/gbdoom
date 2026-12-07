@@ -4,7 +4,7 @@ import os, sys, math, struct, pickle, hashlib
 import numpy as np
 import cells, hybrid, script, junction, panolab
 
-G, R, W = 64, 384, 24
+G, R, W = 64, 384, 20
 SOLID_TILE, BORDER_TILE, VLINE_TILE, JUNC_TILE = 76, 80, 83, 110
 BLOCK = 6                                       # a position's block: 64 units
 # colour 0 * 4 + colour 1 -> palette, for every pair (those without their own get the nearest: hybrid.Hybrid.edge)

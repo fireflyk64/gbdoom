@@ -35,7 +35,7 @@ def main():
     bad = 0; tot = 0; place = None; worst = 0
     for i, (x, y, h) in enumerate(vs):
         place = D.place_of(x, y, place)
-        c0 = ((h + 1188) >> 3) % 160
+        c0 = ((h + 1204) >> 3) % 160
         angle = -(102 * h + (h >> 1)) & 0xFFFF
         direction = (((angle >> 8) + 8) >> 4) & 15
         cols = D.hy.render(x, y, c0, hydata.W, D.far_of(place), D.lab.eye((x, y)), segs=D.script_segs(x, y, direction))

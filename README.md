@@ -48,8 +48,9 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
 
 - E1M1: 40 of 40 test views identical to the reference.
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second, and only the columns that come
-  into the window are drawn for it. A whole window after a step takes 4.4 VBlanks on average over the test
-  views and 8.4 at worst (the renderer before the hybrid: 12.7 and 19). While the player walks, the window
+  into the window are drawn for it. The view is the screen's left 128 pixels (a black panel, the window layer,
+  covers the rest: a narrower view is less to draw). A whole window after a step takes 3.8 VBlanks on average
+  over the test views and 7.3 at worst (the renderer before the hybrid: 12.7 and 19). While the player walks, the window
   is redrawn in halves by turns, a half every 2 to 4 VBlanks in most of E1M1 (15 to 29 a second; the start
   room is the slowest, about 6 VBlanks a half); when nothing changes nothing is drawn. The aim is 30 whole
   pictures a second.

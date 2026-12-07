@@ -415,10 +415,39 @@ Start:
     ld bc, FontTilesEnd - FontTiles
     call Copy
     ; the status bar: rows 16 and 17 of both maps, the font's tiles, palette 7
-    ld hl, $9800 + 16 * 32
+    ld hl, $9800                ; (rows 0 and 1: what the scroll comes round to under the view)
     call .bar
-    ld hl, $9C00 + 16 * 32
+    ld hl, $9C00
     call .bar
+    ; the panel right of the view: the window, 4 cells of black down the first map's rows 0..15
+    ld hl, $9800
+    ld c, 16
+.pn ld a, 1
+    ldh [rVBK], a
+    ld a, $0F
+    REPT 4
+    ld [hl+], a
+    ENDR
+    xor a
+    ldh [rVBK], a
+    dec hl
+    dec hl
+    dec hl
+    dec hl
+    ld a, SOLID_TILE + 3
+    REPT 4
+    ld [hl+], a
+    ENDR
+    ld de, 28
+    add hl, de
+    dec c
+    jr nz, .pn
+    ld a, 128
+    ldh [rSCY], a
+    ld a, 128 + 7
+    ldh [rWX], a
+    xor a
+    ldh [rWY], a
     ; palettes black
     ld a, $80
     ldh [rBCPS], a
@@ -455,7 +484,7 @@ Start:
     call HudEntry
     ld a, DYN_N
     ld [wDynMax], a
-    ld a, LCDCF_ON | LCDCF_BG8000 | LCDCF_BGON
+    ld a, LCDCF_ON | LCDCF_BG8000 | LCDCF_BGON | LCDCF_WINON
     ld [wLCDC], a
     ldh [rLCDC], a
     ld a, STATF_LYC
@@ -679,7 +708,7 @@ ENDC
 .t2 ld [hl-], a
 .scx
     ld a, [wHead]
-    sub 80
+    sub 64                      ; the view is the screen's left 128 pixels
     ldh [rSCX], a
     ld a, [wDLCur]
     ld h, a
@@ -775,9 +804,9 @@ ENDC
 .map
     ld a, [wLCDC]
     and LCDCF_BG9C00
-    ld b, HIGH($9C00)
+    ld b, HIGH($9C00) + 2       ; the view is the map's rows 16..31
     jr z, .mp
-    ld b, HIGH($9800)
+    ld b, HIGH($9800) + 2
 .mp ld a, HIGH(wMapT)
     ldh [rHDMA1], a
     xor a
@@ -825,12 +854,12 @@ HudNumber:
     inc b
     jr .t
 .u  inc a                       ; the font: ' ' then '0'..
-    ld [$9800 + 16 * 32 + 19], a
-    ld [$9C00 + 16 * 32 + 19], a
+    ld [$9800 + 23], a
+    ld [$9C00 + 23], a
     ld a, b
     inc a
-    ld [$9800 + 16 * 32 + 18], a
-    ld [$9C00 + 16 * 32 + 18], a
+    ld [$9800 + 22], a
+    ld [$9C00 + 22], a
     ret
 
 ; LY = LYC: a display-list entry is due in this line's HBlank
@@ -864,9 +893,9 @@ ENDC
     bit 7, a
     jr z, .pal
     ld a, [wLCDC]               ; the status bar's tiles are at $9000
-    and ~LCDCF_BG8000
+    and ~(LCDCF_BG8000 | LCDCF_WINON)
     ldh [rLCDC], a
-    xor a
+    ld a, 32                    ; the bar: the map's rows 0 and 1 from column 4
     ldh [rSCX], a
     res 7, b
 .pal
