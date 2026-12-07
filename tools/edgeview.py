@@ -42,8 +42,17 @@ def at(col, y):
     return seq[-1]
 
 
-def cell_column(L, R, split, joined=True):
-    """-> 16 cells (as cells.shown takes them)"""
+def cell_column(L, R, split, joined=True, full=False):
+    """-> 16 cells (as cells.shown takes them).  full: with the surfaces themselves, not their four-colour fills:
+    ('S', surface), ('E', edge table entry, surface above, below), ('V', split, surface left, right)"""
+    def S(a):
+        return ('S', a) if full else ('S', a & 3, 0)
+
+    def E(e, a, b):
+        return ('E', e, a, b) if full else hybrid.Hybrid.edge(e, a & 3, b & 3)
+
+    def V(n, a, b):
+        return ('V', n, a, b) if full else ('V', n, a & 3, b & 3)
     (sl, rl), (sr, rr) = L, R
     if sl == sr:
         p, q = len(sl), 0
@@ -73,12 +82,12 @@ def cell_column(L, R, split, joined=True):
             if cut:
                 r = cut[0]
                 e = EDGE[r - y0, r - y0]
-                out.append(hybrid.Hybrid.edge(e, at(dom, r - 1) & 3, at(dom, cut[-1]) & 3)); continue
+                out.append(E(e, at(dom, r - 1), at(dom, cut[-1]))); continue
             a, b = at(L, y0 + 4), at(R, y0 + 4)
             if split == 0 or split == 4 or a == b:
-                out.append(('S', (a if split else b) & 3, 0))
+                out.append(S(a if split else b))
             else:
-                out.append(('V', split, a & 3, b & 3))
+                out.append(V(split, a, b))
             continue
         edges = top if (band is None or y0 + 8 <= band[0]) else bot
         z = None; cross = []
@@ -93,11 +102,11 @@ def cell_column(L, R, split, joined=True):
             else:
                 cross.append((e, sa, sb))
         if cross:
-            out.append(hybrid.Hybrid.edge(cross[0][0], cross[0][1] & 3, cross[-1][2] & 3))
+            out.append(E(cross[0][0], cross[0][1], cross[-1][2]))
         else:
             if z is None:                                     # no edge at all here: the one surface
                 z = at(L, y0 + 4)
-            out.append(('S', z & 3, 0))
+            out.append(S(z))
     return out
 
 
