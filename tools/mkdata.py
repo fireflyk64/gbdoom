@@ -232,6 +232,25 @@ def main():
     inc.append(f'DEF HY_MINY EQU {D.miny}')
     inc.append(f'DEF HY_NBY EQU {D.nby}')
     w('hy_pair.bin', hydata.PAIR)
+    # things as sprites
+    import things
+    T = things.data(wad, lv, D.lab)
+    assert len(T['things']) + len(T['vis']) <= 16384
+    w('th_things.bin', T['things'] + T['vis'])
+    asm.append(f'SECTION "th_things", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_things.bin"')
+    inc += [f'DEF TH_BK EQU {bank}', f'DEF TH_N EQU {T["n"]}', f'DEF TH_VIS EQU {0x4000 + len(T["things"])}', f'DEF TH_VISW EQU {T["vw"]}',
+            f'DEF TH_LKU EQU {T["lku"]}']
+    bank += 1
+    w('th_frames.bin', T['frames'])
+    asm.append(f'SECTION "th_frames", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_frames.bin"')
+    inc.append(f'DEF TH_BK_FR EQU {bank}')
+    bank += 1
+    inc.append(f'DEF TH_BK_TILES EQU {bank}')
+    for i, d in enumerate(T['tiles']):
+        w(f'th_tiles{i}.bin', d)
+        asm.append(f'SECTION "th_tiles{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_tiles{i}.bin"')
+        bank += 1
+    w('th_opal.bin', T['opal']); w('th_thr.bin', T['thr'])
     ff = bytearray([0xFF]) * 256
     for f in range(3):
         ff[hydata.SOLID_TILE + f] = f

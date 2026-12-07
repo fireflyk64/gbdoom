@@ -54,6 +54,9 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
   is redrawn in halves by turns, a half every 2 to 4 VBlanks in most of E1M1 (15 to 29 a second; the start
   room is the slowest, about 6 VBlanks a half); when nothing changes nothing is drawn. The aim is 30 whole
   pictures a second.
+- Things (enemies, pickups, lamps) are hardware sprites (`tools/things.py`, `src/things.asm`): their pictures
+  come from the WAD at build time, at seven sizes in three colours; the nearest six a table says the player's
+  subsector can see are shown, moved with the scroll while turning. They stand still: no rules yet.
 - The far panoramas of E1M1 are 908 places, about 1 MB; the ROM is 2 MB.
 - Not tried on hardware.
 

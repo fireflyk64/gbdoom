@@ -830,6 +830,16 @@ VertAngle:
     ld a, d
     sbc h
     ld d, a
+    call Polar
+    pop hl
+    ld a, c
+    ld [hl+], a
+    ld [hl], b
+    ret
+
+; bc, de = a point from the player (x, y) -> bc = its angle, hl = 256 log2 of how far it is.
+; Leaves the tables' bank set
+Polar::
     ld a, HY_BK_TAB
     ROMBANK
     xor a
@@ -868,6 +878,7 @@ VertAngle:
     push hl
     call Ilog
     pop de
+    push de
     ld a, e
     sub l
     ld l, a
@@ -881,9 +892,29 @@ VertAngle:
     add hl, bc
     ld c, [hl]
     ld b, 0
+    ld h, b                     ; along the ray it is the greater / cos of that angle
+    ld l, c
+    add hl, hl
+    ld de, LcosTab
+    add hl, de
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    pop de
+    ld a, e
+    sub l
+    ld l, a
+    ld a, d
+    sbc h
+    ld h, a
     jr .oct
 .zero
-    ld bc, 0
+    ld hl, 0
+    ld a, b
+    or c
+    jr z, .z1
+    call Ilog
+.z1 ld bc, 0
 .oct
     ldh a, [hT0]
     bit 2, a
@@ -905,20 +936,16 @@ VertAngle:
     ld b, a
 .o2 ldh a, [hT0]
     bit 1, a
-    jr nz, .o3
+    ret nz
     ld a, b                     ; y up on the map, the strip clockwise: 1280 - a, 0 staying 0
     or c
-    jr z, .o3
+    ret z
     ld a, LOW(1280)
     sub c
     ld c, a
     ld a, HIGH(1280)
     sbc b
     ld b, a
-.o3 pop hl
-    ld a, c
-    ld [hl+], a
-    ld [hl], b
     ret
 
 ; signed: flags of hl - de (carry: hl < de)

@@ -286,9 +286,9 @@ DEF V_SX    EQU 7
 DEF V_S     EQU 9
 
 SECTION "dl0", WRAM0[$C800]
-wDL0:: ds 1024                  ; a display list: 64 bytes of row 0's palettes, then
+wDL0:: ds 128                  ; a display list: 64 bytes of row 0's palettes, then
 SECTION "dl1", WRAM0[$CC00]     ;   [line][count (+$80: the status bar's tiles)] count x [BCPS][8 bytes] ... [$FF]
-wDL1:: ds 1024
+wDL1:: ds 128
 
 SECTION "staging", WRAMX[$D000], BANK[1]
 wMapT:: ds 512                  ; the view's 16 rows of 32 tile numbers
@@ -355,16 +355,19 @@ Start:
     ROMBANK
     xor a
     ldh [rVBK], a
-    ld hl, AtlasTiles
-    ld de, $8000
-    ld bc, 256 * 16
+    ld hl, AtlasTiles           ; the view's tiles: numbers 0..127 at $9000, 128..255 at $8800, in both banks
+    ld de, $9000                ; ($8000..$87FF is the sprites')
+    ld bc, 128 * 16
+    call Copy
+    ld de, $8800
+    ld bc, 128 * 16
     call Copy
     ld a, 1
     ldh [rVBK], a
-    ld de, $8000
+    ld de, $9000
     ld bc, (N_ATLAS - 256) * 16
     call Copy
-    ld hl, $8000 + SOLID_TILE * 16
+    ld hl, $9000 + SOLID_TILE * 16
     ld c, 0
 .solid
     ld b, 8
@@ -405,13 +408,16 @@ Start:
     ld a, 1
     ldh [rVBK], a
     ld hl, ExtraTiles
-    ld de, $8000 + BORDER_TILE * 16
-    ld bc, ExtraTilesEnd - ExtraTiles
+    ld de, $9000 + BORDER_TILE * 16
+    ld bc, (128 - BORDER_TILE) * 16
+    call Copy
+    ld de, $8800
+    ld bc, ExtraTilesEnd - ExtraTiles - (128 - BORDER_TILE) * 16
     call Copy
     xor a
     ldh [rVBK], a
-    ld hl, FontTiles
-    ld de, $9000
+    ld hl, FontTiles            ; the bar's letters: with the sprites' tiles
+    ld de, $8000
     ld bc, FontTilesEnd - FontTiles
     call Copy
     ; the status bar: rows 16 and 17 of both maps, the font's tiles, palette 7
@@ -476,6 +482,28 @@ Start:
     ld de, wDL1
     ld bc, 64
     call Copy
+    ld a, $80                   ; the view's palettes, the sprites'
+    ldh [rBCPS], a
+    ld hl, FixedPals
+    ld b, 64
+.fp ld a, [hl+]
+    ldh [rBCPD], a
+    dec b
+    jr nz, .fp
+    ld a, $80
+    ldh [rOCPS], a
+    ld hl, ObjPals
+    ld b, 64
+.op ld a, [hl+]
+    ldh [rOCPD], a
+    dec b
+    jr nz, .op
+    ld hl, $FE00
+    xor a
+    ld b, 160
+.oc ld [hl+], a
+    dec b
+    jr nz, .oc
     ld a, HIGH(wDL0)
     ld [wDLCur], a
     ld hl, wDL0 + 64
@@ -484,7 +512,7 @@ Start:
     call HudEntry
     ld a, DYN_N
     ld [wDynMax], a
-    ld a, LCDCF_ON | LCDCF_BG8000 | LCDCF_BGON | LCDCF_WINON
+    ld a, LCDCF_ON | LCDCF_BGON | LCDCF_WINON | LCDCF_OBJON | LCDCF_OBJ16
     ld [wLCDC], a
     ldh [rLCDC], a
     ld a, STATF_LYC
@@ -710,20 +738,10 @@ ENDC
     ld a, [wHead]
     sub 64                      ; the view is the screen's left 128 pixels
     ldh [rSCX], a
+    call SpritesVBlank
     ld a, [wDLCur]
     ld h, a
-    ld l, 0
-    ld a, $80
-    ldh [rBCPS], a
-    ld c, LOW(rBCPD)
-    ld b, 16
-.pal
-    REPT 4
-    ld a, [hl+]
-    ldh [c], a
-    ENDR
-    dec b
-    jr nz, .pal
+    ld l, 64                    ; (the palettes are fixed: loaded once)
     ld a, [hl+]
     ldh [rLYC], a
     ld a, l
@@ -893,7 +911,8 @@ ENDC
     bit 7, a
     jr z, .pal
     ld a, [wLCDC]               ; the status bar's tiles are at $9000
-    and ~(LCDCF_BG8000 | LCDCF_WINON)
+    and ~LCDCF_WINON
+    or LCDCF_BG8000
     ldh [rLCDC], a
     ld a, 32                    ; the bar: the map's rows 0 and 1 from column 4
     ldh [rSCX], a
@@ -954,6 +973,7 @@ Main:
     ld a, 1
     ld [wPhase], a
     call RenderHybrid
+    call Things
     ld a, [nDrew]
     or a
     jr nz, .drew
@@ -1117,6 +1137,7 @@ INCLUDE "src/math.asm"
 INCLUDE "src/render.asm"
 INCLUDE "src/collide.asm"
 INCLUDE "src/near.asm"
+INCLUDE "src/things.asm"
 
 SinTable:
     INCBIN "build/sin.bin"

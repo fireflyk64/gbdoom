@@ -17,7 +17,9 @@ KINDS = {3004: ('POSSA1', 'zombieman'), 9: ('SPOSA1', 'shotgun guy'), 3001: ('TR
          48: ('ELECA0', 'tech column'), 35: ('CBRAA0', 'candelabra')}
 # sizes: screen pixels per map unit.  The view has 102 pixels to a unit of slope, so a size is right at 102 / it units
 SCALES = [1 / 8, 1 / 6, 1 / 4, 1 / 3, 1 / 2, 3 / 4, 1]
-MAXW = 40                                # no wider than five sprites: ten fit on a line
+MAXW = 32                                # no wider than four sprites (ten fit on a line), no taller than four
+MAXH = 64
+NPAL = 8                                 # sprite palettes: the kinds share them
 
 
 def patch(wad, name):
@@ -54,7 +56,7 @@ def sized(img, lo, to, s, cen):
     """the picture at scale s: rows of 0 (see-through), 1..3; and where its feet's middle is in it"""
     h, w = img.shape[:2]
     nw, nh = max(1, round(w * s)), max(1, round(h * s))
-    if nw > MAXW:
+    if nw > MAXW or nh > MAXH:
         return None
     pm = img.astype(float); pm[:, :, :3] *= pm[:, :, 3:4] / 255        # no dark fringe from the see-through
     im = np.array(Image.fromarray(pm.astype(np.uint8), 'RGBA').resize((nw, nh), Image.BOX)).astype(float)
@@ -66,16 +68,106 @@ def sized(img, lo, to, s, cen):
 
 
 def build(wad):
-    """-> {type: (name, colours, [per scale: (indices, x offset, y offset) or None])}"""
-    out = {}
+    """-> {type: (name, colours, [per scale: (indices, x offset, y offset) or None], palette)}"""
+    pics = {}
     for t, (lump, name) in KINDS.items():
         try:
-            img, lo, to = patch(wad, lump)
+            pics[t] = patch(wad, lump)
         except Exception:
             continue
-        cen = three(img)
-        out[t] = (name, cen, [sized(img, lo, to, s, cen) for s in SCALES])
-    return out
+    # eight palettes between them: the kinds whose three colours are most alike share one
+    groups = [[t] for t in pics]
+    cens = [np.sort(three(pics[t][0]), axis=0) for t in pics]
+    while len(groups) > NPAL:
+        best = None
+        for i in range(len(groups)):
+            for j in range(i):
+                d = float(((cens[i] - cens[j]) ** 2).sum())
+                if best is None or d < best[0]:
+                    best = (d, i, j)
+        _, i, j = best
+        cens[j] = (cens[i] * len(groups[i]) + cens[j] * len(groups[j])) / (len(groups[i]) + len(groups[j]))
+        groups[j] += groups[i]; del groups[i]; del cens[i]
+    out = {}
+    for p, (g, cen) in enumerate(zip(groups, cens)):
+        for t in g:
+            img, lo, to = pics[t]
+            out[t] = (KINDS[t][1], cen, [sized(img, lo, to, s, cen) for s in SCALES], p)
+    return {t: out[t] for t in KINDS if t in out}
+
+
+def cut(sz):
+    """a sized picture -> (sprites wide, sprites tall, x offset, y offset, the 8x16 sprites' 32 bytes each, row by row)"""
+    idx, lo, to = sz
+    h, w = idx.shape
+    W8, H16 = -(-w // 8), -(-h // 16)
+    g = np.zeros((H16 * 16, W8 * 8), dtype=np.uint8)
+    pad = H16 * 16 - h
+    g[pad:, :w] = idx                                   # its feet at the grid's bottom
+    data = bytearray()
+    for r in range(H16):
+        for c in range(W8):
+            for y in range(16):
+                row = g[r * 16 + y, c * 8:c * 8 + 8]
+                data += bytes([sum(0x80 >> x for x in range(8) if row[x] & 1), sum(0x80 >> x for x in range(8) if row[x] & 2)])
+    return W8, H16, max(0, min(255, lo)), max(0, min(255, to + pad)), bytes(data)
+
+
+def data(wad, lv, lab):
+    """the ROM's: things (x, y, kind, floor), which of them each subsector can see, the kinds' frames, palettes"""
+    import math
+    K = build(wad)
+    kinds = list(K)
+    raw = wad.level(lv.name).things
+    things = [(x, y, kinds.index(t)) for x, y, ang, t, fl in raw if t in K and fl & 4]          # (as at the hardest skills)
+    assert len(things) <= 256
+    recs = bytearray()
+    for x, y, k in things:
+        recs += struct.pack('<hhBhx', x, y, k, lv.sectors[lab.P.R.sector_at(x, y)]['floor'])
+    # seen from a subsector: from its corners (drawn in a little) and middle, a clear line to the thing
+    import pvs as pvsmod
+    polys = pvsmod.subsector_polys(lv)
+    vw = (len(things) + 7) // 8
+    vis = bytearray()
+    for ss in range(len(lv.ssectors)):
+        poly = polys[ss] or []
+        pts = []
+        if len(poly) >= 3:
+            cx = sum(p[0] for p in poly) / len(poly); cy = sum(p[1] for p in poly) / len(poly)
+            pts = [(cx, cy)] + [(p[0] + (cx - p[0]) * 0.1, p[1] + (cy - p[1]) * 0.1) for p in poly]
+        row = bytearray(vw)
+        for i, (x, y, k) in enumerate(things):
+            if any(math.hypot(x - p[0], y - p[1]) < 1200 and lab.sees(p, (x, y)) for p in pts):
+                row[i >> 3] |= 1 << (i & 7)
+        vis += row
+    frames = bytearray(); banks = [bytearray()]
+    for t in kinds:
+        name, cen, sizes, pal = K[t]
+        have = [cut(sz) if sz is not None else None for sz in sizes]
+        for i in range(len(have)):                      # a size too big to hold: the biggest there is
+            if have[i] is None:
+                have[i] = next(h for h in reversed(have[:i]) if h is not None)
+        for W8, H16, ox, oy, d in have:
+            if len(banks[-1]) + len(d) > 16384:
+                banks.append(bytearray())
+            frames += struct.pack('<BBBBHBB', W8, H16, ox, oy, 0x4000 + len(banks[-1]), len(banks) - 1, pal)
+            banks[-1] += d
+    pals = [None] * NPAL
+    for t in kinds:
+        pals[K[t][3]] = K[t][1]
+    opal = bytearray()
+    for cen in pals:
+        opal += struct.pack('<H', 0)
+        for c in (cen if cen is not None else np.zeros((3, 3))):
+            r, g, b = (int(v) >> 3 for v in c)
+            opal += struct.pack('<H', r | g << 5 | b << 10)
+    # a size is used out to the distance half way (in ratio) to the next smaller
+    kk = 160 / (math.pi / 2)
+    edges = [round(256 * math.log2(kk / math.sqrt(SCALES[i] * SCALES[i + 1]))) for i in range(len(SCALES) - 1)]
+    far = round(256 * math.log2(kk / SCALES[0] * 1.4))
+    thr = b''.join(struct.pack('<H', v) for v in [far] + edges)
+    return dict(things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
+                opal=bytes(opal), thr=thr, lku=round(256 * math.log2(kk * 16)))
 
 
 if __name__ == '__main__':
@@ -83,7 +175,7 @@ if __name__ == '__main__':
     W = 8 + sum(48 for _ in SCALES); H = 8 + 72 * len(K)
     sheet = Image.new('RGB', (W, H), (90, 90, 90))
     used = 0
-    for row, (t, (name, cen, sizes)) in enumerate(K.items()):
+    for row, (t, (name, cen, sizes, _)) in enumerate(K.items()):
         pal = np.vstack([[90, 90, 90], cen]).astype(np.uint8)
         for i, sz in enumerate(sizes):
             if sz is None:
