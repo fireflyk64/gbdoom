@@ -3,7 +3,9 @@
 ; column and the rows where they change.  The place nearest the player is unpacked when he comes to it; a cell
 ; column is made from the two boundaries either side of it.  Turning is the scroll register; only the columns
 ; that come into the window are made for it.
-DEF COLREC      EQU $A000       ; cart RAM: the place's 80 columns, 32 bytes each: rows, split, surfaces (16), rows (14)
+DEF BUF0        EQU $A000       ; cart RAM: two places unpacked: 80 columns each, 32 bytes a column: rows, split,
+DEF BUF1        EQU $AA00       ;   surfaces (16), rows (14)
+DEF MREC        EQU $B400       ; ... and the columns the view is made from: A's, mixed with B's
 DEF NWIN        EQU 20          ; cells drawn: the 16 or 17 seen and a margin to turn into
 DEF LcosTab     EQU $4800
 DEF ExpTab      EQU $5200
@@ -31,7 +33,21 @@ ENDM
 
 SECTION "evars", WRAM0
 wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
-wPlace:: ds 3                   ; the place unpacked, and which of its doors' patches are on it (a bit each)
+wPlace:: dw                     ; A: the place nearest the player; the doors it sees that are open (a bit each);
+eAv: db                         ;   B: the next place along the way he is off A (0: none), its doors;
+eB: dw                          ;   how far he is from A to B, in sixteenths (0..8)
+eBv: db
+eMix: db
+eLastSt: ds 7                   ; ... as they were when the window was last made
+eSlot: ds 6                     ; the two buffers: the place in each (2), its doors open
+eSa: db                         ; the buffers A and B are in
+eSb: db
+uBase: db                       ; unpacking: the buffer's high byte, the doors whose patches go on
+uVar: db
+eGi: db
+eGj: db
+eOx: db
+eOy: db
 tPatch: ds 4
 nC0:: db                        ; the first cell drawn (0..159)
 nCx: db                         ; ... in the panorama (0..79)
@@ -153,7 +169,7 @@ RenderHybrid::
 .zok
     xor a
     ld [nNewPlace], a
-    call PlaceEdges
+    call Places
     ; what to draw: all the window at a new place (or when a view is being checked); the columns that came
     ; into it if the player only turned; else nothing
     ld a, [nC0]
@@ -201,6 +217,19 @@ RenderHybrid::
     ld [nDrew], a
     ld a, 3
     ld [wPhase], a
+    ld a, [nKa]                 ; the columns' records: one more boundary than cell columns
+    ld b, a
+    ld a, [nKb]
+    sub b
+    inc a
+    ld c, a
+    ld a, [nCx]
+    add b
+    cp 80
+    jr c, .bm
+    sub 80
+.bm ld b, a
+    call BuildM
     ld a, HY_BK_TAB
     ROMBANK
     ld a, [nKa]
@@ -249,12 +278,13 @@ RenderHybrid::
     add hl, hl
     add hl, hl
     ld a, h
-    add HIGH(COLREC)
+    add HIGH(MREC)
     ld h, a
     ret
 
-; the place for where the player is: the grid's point nearest him says which; if it is another, unpack it
-PlaceEdges:
+; which places: the nearest (A), the next one along the way the player is off it (B), and how far he is
+; between them (eMix sixteenths, 0..8).  Each is unpacked into one of two buffers when it is not in one already
+Places:
     ld a, 7
     ld [wPhase], a
     ldh a, [hPX]
@@ -263,44 +293,253 @@ PlaceEdges:
     ldh a, [hPX + 1]
     sbc HIGH((E_GX0 - E_G / 2) & $FFFF)
     ld d, a
+    push de
     ld bc, E_RECIP
     call MulU16
+    pop de
     ldh a, [hP0 + 2]
-    push af
+    ld [eGi], a
+    call .off
+    ld [eOx], a
     ldh a, [hPY]
     sub LOW((E_GY0 - E_G / 2) & $FFFF)
     ld e, a
     ldh a, [hPY + 1]
     sbc HIGH((E_GY0 - E_G / 2) & $FFFF)
     ld d, a
+    push de
     ld bc, E_RECIP
     call MulU16
+    pop de
     ldh a, [hP0 + 2]
-    ld b, a                     ; the row: 512 bytes each, 32 to a bank
+    ld [eGj], a
+    call .off
+    ld [eOy], a
+    ld a, [eGi]
+    ld b, a
+    ld a, [eGj]
+    ld c, a
+    call GridAt
+    ld a, e
+    and d
+    inc a
+    ret z                       ; no place here: all stays as it was
+    ld a, e
+    ld [wPlace], a
+    ld a, d
+    ld [wPlace + 1], a
+    xor a
+    ld [eMix], a
+    ld a, [eOx]
+    call .abs
+    ld d, a
+    ld a, [eOy]
+    call .abs
+    ld e, a
+    ld a, [eGi]
+    ld b, a
+    ld a, [eGj]
+    ld c, a
+    ld a, d
+    cp e
+    jr c, .yaxis
+    or a
+    jr z, .nob
+    ld a, [eOx]
+    bit 7, a
+    jr nz, .xm
+    inc b
+    jr .nbr
+.xm ld a, b
+    or a
+    jr z, .nob
+    dec b
+    jr .nbr
+.yaxis
+    ld d, e
+    ld a, [eOy]
+    bit 7, a
+    jr nz, .ym
+    inc c
+    jr .nbr
+.ym dec c
+.nbr
+    push de
+    call GridAt
+    pop bc
+    ld a, e
+    and d
+    inc a
+    jr z, .nob
+    ld hl, wPlace
+    ld a, [hl+]
+    cp e
+    jr nz, .hasb
+    ld a, [hl]
+    cp d
+    jr z, .nob
+.hasb
+    ld a, e
+    ld [eB], a
+    ld a, d
+    ld [eB + 1], a
+    ld a, b
+    add LOW(MixTab)
+    ld l, a
+    ld a, HIGH(MixTab)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    ld [eMix], a
+.nob                            ; the doors each sees that are open now: their patches are part of what is unpacked
+    LDDE16 wPlace
+    call RecOf
+    inc hl
+    ld a, [hl]
+    and $FE
+    ld b, a
+    ld a, [wDoorMask]
+    and b
+    ld [eAv], a
+    ld a, [eMix]
+    or a
+    jr z, .nb2
+    LDDE16 eB
+    call RecOf
+    inc hl
+    ld a, [hl]
+    and $FE
+    ld b, a
+    ld a, [wDoorMask]
+    and b
+    ld [eBv], a
+    jr .slots
+.nb2
+    xor a
+    ld [eB], a
+    ld [eB + 1], a
+    ld [eBv], a
+.slots
+    LDDE16 wPlace
+    ld a, [eAv]
+    ld c, a
+    call FindSlot
+    jr nc, .gotA
+    ld b, 0                     ; A is in neither buffer: into the one B is not in
+    ld a, [eMix]
+    or a
+    jr z, .la
+    push bc
+    LDDE16 eB
+    ld a, [eBv]
+    ld c, a
+    call FindSlot
+    pop bc
+    jr c, .la
+    xor 1
+    ld b, a
+.la ld a, b
+    push af
+    LDDE16 wPlace
+    ld a, [eAv]
+    ld c, a
+    pop af
+    push af
+    call LoadSlot
+    pop af
+.gotA
+    ld [eSa], a
+    ld a, [eMix]
+    or a
+    jr z, .changed
+    LDDE16 eB
+    ld a, [eBv]
+    ld c, a
+    call FindSlot
+    jr nc, .gotB
+    ld a, [eSa]
+    xor 1
+    push af
+    LDDE16 eB
+    ld a, [eBv]
+    ld c, a
+    pop af
+    push af
+    call LoadSlot
+    pop af
+.gotB
+    ld [eSb], a
+.changed                        ; other than last time?  Then the whole window again
+    ld hl, wPlace
+    ld de, eLastSt
+    ld b, 7
+    ld c, 0
+.cmp
+    ld a, [de]
+    cp [hl]
+    jr z, .same
+    ld a, [hl]
+    ld [de], a
+    inc c
+.same
+    inc hl
+    inc de
+    dec b
+    jr nz, .cmp
+    ld a, c
+    or a
+    ret z
+    ld a, 1
+    ld [nNewPlace], a
+    ret
+.off                            ; e = the low byte of v, a = v / G -> a = v - G * a - G / 2: how far off the grid's point
+    ld b, a
+    add a
+    ld c, a
+    add a
+    add c
+    ld c, a
+    ld a, b
+    swap a
+    and $F0
+    add c
+    ld c, a
+    ld a, e
+    sub c
+    sub E_G / 2
+    ret
+.abs
+    bit 7, a
+    ret z
+    cpl
+    inc a
+    ret
+
+GridAt:                         ; b, c = a point of the grid -> de = the place it shows ($FFFF: none)
+    ld a, c
     rlca
     rlca
     rlca
     and 7
     add E_BK_GRID
     ROMBANK
-    ld a, b
+    ld a, c
     and 31
     add a
     add $40
     ld h, a
-    pop af
+    ld a, b
     add a
     ld l, a
-    jr nc, .nc
+    jr nc, .n
     inc h
-.nc ld a, [hl+]
+.n  ld a, [hl+]
     ld e, a
     ld d, [hl]
-    and d
-    inc a
-    ret z                       ; none here: the last stays
-    push de
-    ld a, d                     ; its record: 8 bytes, 2048 to a bank
+    ret
+
+RecOf:                          ; de = a place -> hl = its 8-byte record (its bank set)
+    ld a, d
     rrca
     rrca
     rrca
@@ -315,37 +554,183 @@ PlaceEdges:
     add hl, hl
     add hl, hl
     set 6, h
-    inc hl                      ; the doors it sees that are open now (a bit each): their patches go over it
-    ld a, [hl-]
-    and $FE
-    ld c, a
-    ld a, [wDoorMask]
-    and c
-    ld c, a
-    pop de
-    push hl
-    ld hl, wPlace               ; the one already unpacked?
+    ret
+
+FindSlot:                       ; de = a place, c = its doors open -> carry clear and a = the buffer it is in
+    ld hl, eSlot
     ld a, [hl+]
     cp e
-    jr nz, .load
+    jr nz, .s1
     ld a, [hl+]
     cp d
-    jr nz, .load
+    jr nz, .s1
     ld a, [hl]
     cp c
-    jr nz, .load
-    pop hl
+    jr nz, .s1
+    xor a
     ret
-.load
+.s1 ld hl, eSlot + 3
+    ld a, [hl+]
+    cp e
+    jr nz, .no
+    ld a, [hl+]
+    cp d
+    jr nz, .no
+    ld a, [hl]
+    cp c
+    jr nz, .no
     ld a, 1
-    ld [nNewPlace], a
-    ld hl, wPlace
+    or a
+    ret
+.no scf
+    ret
+
+; the columns the view is made from: A's, with the rows of those B has the same surfaces in moved eMix
+; sixteenths of the way to B's.  b = the first column, c = how many
+BuildM:
+.c  push bc
+    ld l, b
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, [eSa]
+    call .base
+    add h
+    ld d, a
+    ld e, l
+    push hl
+    ld a, h
+    add HIGH(MREC)
+    ld h, a
+    REPT 32
+    ld a, [de]
+    inc e
+    ld [hl+], a
+    ENDR
+    pop hl
+    ld a, [eMix]
+    or a
+    jp z, .next
+    ld a, [eSb]
+    call .base
+    add h
+    ld d, a
+    ld e, l
+    ld a, h
+    add HIGH(MREC)
+    ld h, a
+    ld a, [de]
+    cp [hl]
+    jp nz, .next
+    or a
+    jp z, .next
+    ldh [hT0], a
+    ld b, a
+    inc b
+    inc e
+    inc e
+    inc l
+    inc l
+.sc ld a, [de]
+    cp [hl]
+    jp nz, .next
+    inc e
+    inc l
+    dec b
+    jr nz, .sc
     ld a, e
+    and $E0
+    or 18
+    ld e, a
+    ld a, l
+    and $E0
+    or 18
+    ld l, a
+.rw ld a, [de]
+    sub [hl]
+    jr z, .r0
+    ld c, a
+    rla
+    sbc a
+    ld b, a
+    push hl
+    ld h, b
+    ld l, c
+    ld a, [eMix]
+    dec a
+    jr z, .m1
+.ml add hl, bc
+    dec a
+    jr nz, .ml
+.m1 ld bc, 8
+    add hl, bc
+    REPT 4
+    sra h
+    rr l
+    ENDR
+    ld a, l
+    pop hl
+    add [hl]
+    ld [hl], a
+.r0 inc e
+    inc l
+    ldh a, [hT0]
+    dec a
+    ldh [hT0], a
+    jr nz, .rw
+.next
+    pop bc
+    inc b
+    ld a, b
+    cp 80
+    jr c, .w
+    ld b, 0
+.w  dec c
+    jp nz, .c
+    ret
+.base                           ; a = a buffer -> a = its high byte
+    or a
+    ld a, HIGH(BUF0)
+    ret z
+    ld a, HIGH(BUF1)
+    ret
+
+MixTab:                         ; how far off the grid's point (0..11) -> sixteenths of the way to the next
+    db 0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8
+
+EdgesInit::
+    ld a, $FF
+    ld hl, wPlace
+    ld b, 7 + 7 + 6
+.i  ld [hl+], a
+    dec b
+    jr nz, .i
+    ret
+
+; de = a place, c = its doors that are open, a = the buffer: unpack it there (tools/edgepack.py), patches over
+LoadSlot:
+    ld b, a
+    ld hl, eSlot
+    or a
+    jr z, .s
+    ld hl, eSlot + 3
+.s  ld a, e
     ld [hl+], a
     ld a, d
     ld [hl+], a
     ld [hl], c
-    pop hl
+    ld a, c
+    ld [uVar], a
+    ld a, b
+    or a
+    ld a, HIGH(BUF0)
+    jr z, .b
+    ld a, HIGH(BUF1)
+.b  ld [uBase], a
+    call RecOf
     ld a, [hl+]
     ld b, a
     ld a, [hl+]
@@ -367,8 +752,9 @@ PlaceEdges:
     ld [rROMB0], a
     ld a, c
     ld [rROMB1], a
-    ; ---- unpack its 80 columns (tools/edgepack.py)
-    ld hl, COLREC
+    ld a, [uBase]
+    ld h, a
+    ld l, 0
     ld a, 80
     ldh [hT2], a
 .ucol
@@ -504,7 +890,7 @@ PlaceEdges:
     ldh [hT2], a
     jp nz, .ucol
     ; ---- the patches of its doors that are open
-    ld a, [wPlace + 2]
+    ld a, [uVar]
     or a
     jr z, .pdone
     ld hl, tPatch
@@ -530,7 +916,7 @@ PlaceEdges:
     dec b
     jr nz, .sh
     ld b, a
-    ld a, [wPlace + 2]
+    ld a, [uVar]
     and b
     jr nz, .apply
     add hl, de
@@ -547,8 +933,8 @@ PlaceEdges:
     add hl, hl
     add hl, hl
     add hl, hl
-    ld a, h
-    add HIGH(COLREC)
+    ld a, [uBase]
+    add h
     ld d, a
     ld e, l
     pop hl

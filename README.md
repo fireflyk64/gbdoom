@@ -31,6 +31,9 @@ left 128 pixels.
   an edge between surfaces both have runs straight from one row to the other and its cells come from the edge
   table; where the boundaries differ, the band between is drawn flat in two parts with an upright line.
   There are no walls, sight lines or draw order at run time.
+- **Between places** the view is mixed: the columns are the nearest place's, and where the next place along the
+  way the player is off it has the same surfaces in a column, its rows are moved toward that place's by how
+  far he is between them. Walls grow and slide as he walks; the window is remade each time that changes.
 - **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`; only
   the columns that come into the window are made.
 - The map is double buffered and swapped in VBlank. Nothing is done per scan line but the bar's split.
@@ -48,9 +51,11 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 ## Where it stands
 
 - E1M1: 40 of 40 test views identical to the reference.
-- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window takes 2.5 VBlanks on
-  average over the test views and 3.6 at worst, in plain code (the hybrid: 3.8 and 7.3); a new place also has to
-  be unpacked. Walking, the picture changes when the player comes to the next place, every 22 units.
+- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window takes 2.1 VBlanks on
+  average over the test views and 3.8 at worst, mixing included (the hybrid: 3.8 and 7.3); a new place also has
+  to be unpacked (about half a VBlank). Walking, the window is remade as fast as that allows.
+- `tools/stucktest.cjs` walks the player about at random and looks for places he cannot leave: none in 47
+  tries round the level's stairs.
 - A door that is not shut shows open, by its patch over each place that sees it; it does not rise in the
   picture, it is shut or open.
 - Things (enemies, pickups, lamps) are hardware sprites (`tools/things.py`, `src/things.asm`): their pictures

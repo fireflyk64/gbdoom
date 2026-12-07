@@ -34,9 +34,8 @@ def main():
     info = [json.loads(l) for l in out.stdout.splitlines() if l.startswith('{')]
     bad = 0; tot = 0; place = None; worst = 0
     for i, (x, y, h) in enumerate(vs):
-        place = D.place_of(x, y, place)
         c0 = ((h + 1204) >> 3) % 160
-        cols = D.cells(place, c0 % 80)
+        cols, place = D.cells_at(x, y, c0 % 80, place)
         ram = open(f'{OUT}/v{i}.map', 'rb').read()
         wrong = []
         for k in range(edata.W):

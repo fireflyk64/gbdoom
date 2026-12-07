@@ -95,6 +95,45 @@ class Data:
         v = self.grid[j * 256 + i] if 0 <= i < 256 and 0 <= j < self.nby else 0xFFFF
         return last if v == 0xFFFF else v
 
+    def between(self, x, y, last=None):
+        """-> (the place nearest the player, the next one along the way he is off it or None, how far he is
+        between them in sixteenths: 0..8).  The nearest is `last` where the grid has none"""
+        vx = x - self.gx0 + G // 2; vy = y - self.gy0 + G // 2
+        i, j = vx // G, vy // G
+        ox, oy = vx - G * i - G // 2, vy - G * j - G // 2
+        a = self.grid[j * 256 + i] if 0 <= i < 256 and 0 <= j < self.nby else 0xFFFF
+        if a == 0xFFFF:
+            return last, None, 0
+        if abs(ox) >= abs(oy):
+            ni, nj, o = i + (1 if ox > 0 else -1), j, abs(ox)
+        else:
+            ni, nj, o = i, j + (1 if oy > 0 else -1), abs(oy)
+        if o == 0 or ni < 0:
+            return a, None, 0
+        b = self.grid[nj * 256 + ni]
+        if b == 0xFFFF or b == a:
+            return a, None, 0
+        return a, b, (o * 16 + G // 2) // G
+
+    def blended(self, a, b, m):
+        """the 80 columns shown: a's, with the rows of those b has the same surfaces in moved m sixteenths of
+        the way to b's"""
+        ca, sa = edgepack.unpack(self.packed[a])
+        if not m:
+            return ca, sa
+        cb, _ = edgepack.unpack(self.packed[b])
+        out = []
+        for (seq, ra), (sq2, rb) in zip(ca, cb):
+            out.append((seq, tuple(p + (((q - p) * m + 8) >> 4) for p, q in zip(ra, rb))) if seq == sq2 else (seq, ra))
+        return out, sa
+
+    def cells_at(self, x, y, c0, last=None):
+        """the W cell columns from strip cell c0 on for a player at (x, y), as the ROM is to draw them; and the
+        nearest place"""
+        a, b, m = self.between(x, y, last)
+        cols, splits = self.blended(a, b, m)
+        return [edgeview.cell_column(cols[(c0 + k) % 80], cols[(c0 + k + 1) % 80], splits[(c0 + k + 1) % 80]) for k in range(W)], a
+
     def cells(self, place, c0):
         """the W cell columns from strip cell c0 on, as the ROM is to draw them"""
         cols, splits = edgepack.unpack(self.packed[place])

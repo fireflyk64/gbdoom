@@ -470,8 +470,7 @@ Start:
     call InitGame
     ld a, $FF
     ld [wTabAngle], a
-    ld [wPlace], a
-    ld [wPlace + 1], a
+    call EdgesInit
     ld a, LOW(HY_HEAD0)
     ld [wHead], a
     ld a, HIGH(HY_HEAD0)
