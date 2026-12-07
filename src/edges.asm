@@ -61,6 +61,8 @@ eBand: db
 eB0: db
 eB1: db
 tStart: db
+hLrows: db                      ; the list in hand: where its entry 0's row is in L's record, in R's
+hRrows: db
 SECTION "evars", WRAM0
 wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
 wPlace:: dw                     ; A: the place nearest the player; the doors it sees that are open (a bit each);
@@ -2249,7 +2251,13 @@ CellColumn:
     rrca
     and $1F
     ldh [tLim], a
-.t1 ld hl, eJT
+.t1 ldh a, [eL]                 ; (the list's rows and surfaces are the records' own: where its entry 0 is)
+    add 18
+    ldh [hLrows], a
+    ldh a, [eR]
+    add 18
+    ldh [hRrows], a
+    ld hl, eJT
     ld a, [eTopN]
     jr .slope
 .bot
@@ -2257,6 +2265,22 @@ CellColumn:
     ldh [tStart], a
     ld a, 16
     ldh [tLim], a
+    ld a, [eEnd]
+    ld b, a
+    ld a, [eNL]
+    sub b
+    add 18
+    ld c, a
+    ldh a, [eL]
+    add c
+    ldh [hLrows], a
+    ld a, [eNR]
+    sub b
+    add 18
+    ld c, a
+    ldh a, [eR]
+    add c
+    ldh [hRrows], a
     ld hl, eJB
     ld a, [eEnd]
 .slope
@@ -2298,10 +2322,12 @@ CellColumn:
     ld a, b
     sub d
     ld b, a
-    ld h, HIGH(eZa)
-    ld a, LOW(eZa)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 16
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ld a, [hl]
     jr .run
 .under                          ; under every edge of the list: the last one's lower surface, or what L has
@@ -2314,10 +2340,12 @@ CellColumn:
     cp c
     jr z, .un
     dec c
-    ld h, HIGH(eZb)
-    ld a, LOW(eZb)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 15
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ld a, [hl]
     jr .run
 .un push bc
@@ -2359,21 +2387,14 @@ CellColumn:
     cp 128
     jp nz, .again
     ret
-.edge                           ; joined edge c of the list: L's row d and surfaces d, d + 1; R's row e
-    ldh a, [eL]
+.edge                           ; joined edge c of the list (L's row d, R's row e): the cell rows it crosses, from,
+    ldh a, [eL]                 ;   to before (so most rows need no table)
     add 18
     add d
     ld l, a
     ldh a, [eL + 1]
     ld h, a
     ld b, [hl]
-    ld a, l
-    sub 16
-    ld l, a
-    ld a, [hl+]
-    ld d, a
-    ld a, [hl]
-    ldh [hT0], a
     ldh a, [eR]
     add 18
     add e
@@ -2381,20 +2402,7 @@ CellColumn:
     ldh a, [eR + 1]
     ld h, a
     ld e, [hl]
-    ld h, HIGH(eYl)
-    ld a, LOW(eYl)
-    or c
-    ld l, a
-    ld [hl], b
-    set 4, l
-    ld [hl], e
-    res 4, l
-    set 5, l
-    ld [hl], d
-    set 4, l
-    ldh a, [hT0]
-    ld [hl], a
-    ld a, b                     ; the cell rows it crosses: from, to before (so most rows need no table)
+    ld a, b
     cp e
     jr c, .o1
     ld b, e
@@ -2424,10 +2432,11 @@ CellColumn:
 ; joined edge c against the cell row at eY0: d = its tile, a = e = its bank and flips, bit 0: what is above it
 ; is colour 1; $FF: the cell is all above it, $FE: all below.  Keeps c
 ELook:
-    ld h, HIGH(eYl)
-    ld a, LOW(eYl)
-    or c
+    ldh a, [hLrows]
+    add c
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ldh a, [eY0]
     ld e, a
     ld a, [hl]                  ; a row -> where in the table: row - eY0 + 8, 0..24
@@ -2439,7 +2448,11 @@ ELook:
     jr c, .q1
     ld a, 24
 .q1 ld d, a
-    set 4, l
+    ldh a, [hRrows]
+    add c
+    ld l, a
+    ldh a, [eR + 1]
+    ld h, a
     ld a, [hl]
     add 8
     sub e
@@ -2683,13 +2696,14 @@ SlopeCell:
     ld [tTile], a
     ld a, e
     ld [tFlags], a
-    ld h, HIGH(eZa)
-    ld a, LOW(eZa)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 16
     ld l, a
-    ld a, [hl]
+    ldh a, [eL + 1]
+    ld h, a
+    ld a, [hl+]
     ld [tZa], a
-    set 4, l
     ld a, [hl]
     ld [tZb], a
 .more                           ; and the edges under it that cross the cell too: the last one's lower surface
@@ -2712,10 +2726,12 @@ SlopeCell:
     jr z, .emit
     cp $FE
     jr z, .more
-    ld h, HIGH(eZb)
-    ld a, LOW(eZb)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 15
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ld a, [hl]
     ld [tZb], a
     jr .more
@@ -2734,10 +2750,12 @@ SlopeCell:
     inc [hl]
     jp .adv
 .above                          ; all above edge c: the surface over it
-    ld h, HIGH(eZa)
-    ld a, LOW(eZa)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 16
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ld a, [hl]
     jp EmitFill
 .past                           ; under every edge of the list: the surface under the last; no list: what L has
@@ -2745,10 +2763,12 @@ SlopeCell:
     cp c
     jr z, .none
     dec c
-    ld h, HIGH(eZb)
-    ld a, LOW(eZb)
-    or c
+    ldh a, [hLrows]
+    add c
+    sub 15
     ld l, a
+    ldh a, [eL + 1]
+    ld h, a
     ld a, [hl]
     jp EmitFill
 .none
