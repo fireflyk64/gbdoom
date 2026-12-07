@@ -243,7 +243,12 @@ RenderHybrid::
     sub 80
 .bm ld b, a
     call BuildM
-    ld a, HY_BK_TAB
+.wp ld a, [wPresent]            ; the last map still to be copied to the screen's: it is not ours to write yet
+    cp 2
+    jr nz, .wg
+    halt
+    jr .wp
+.wg ld a, HY_BK_TAB
     ROMBANK
     ld a, [nKa]
     ld [eK], a
@@ -405,6 +410,27 @@ Places:
     ld h, a
     ld a, [hl]
     ld [eMix], a
+    or a
+    jr z, .nob
+    ld hl, wPlace               ; half way: the same picture from either side: the lower-numbered place leads
+    ld a, [eB]
+    sub [hl]
+    inc hl
+    ld a, [eB + 1]
+    sbc [hl]
+    jr nc, .nob
+    ld a, [hl]
+    ld b, a
+    ld a, [eB + 1]
+    ld [hl-], a
+    ld a, [hl]
+    ld c, a
+    ld a, [eB]
+    ld [hl], a
+    ld a, c
+    ld [eB], a
+    ld a, b
+    ld [eB + 1], a
 .nob                            ; the doors each sees that are open now: their patches are part of what is unpacked
     LDDE16 wPlace
     call RecOf
@@ -769,8 +795,9 @@ BuildM:
     ld a, HIGH(BUF1)
     ret
 
-MixTab:                         ; how far off the grid's point (0..11) -> sixteenths of the way to the next
-    db 0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8
+MixTab:                         ; how far off the grid's point (0..11) -> sixteenths of the way to the next:
+    db 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8   ; the place's own picture, or one half way (finer steps cost more
+                                            ; pictures than there is time to draw)
 
 EdgesInit::
     ld a, $FF

@@ -198,7 +198,7 @@ class Data:
 
     def between(self, x, y, last=None):
         """-> (the place nearest the player, the next one along the way he is off it or None, how far he is
-        between them in sixteenths: 0..8).  The nearest is `last` where the grid has none"""
+        between them in sixteenths: 0 or 8: one picture in between).  The nearest is `last` where the grid has none"""
         vx = x - self.gx0 + G // 2; vy = y - self.gy0 + G // 2
         i, j = vx // G, vy // G
         ox, oy = vx - G * i - G // 2, vy - G * j - G // 2
@@ -214,7 +214,9 @@ class Data:
         b = self.grid[nj * 256 + ni]
         if b == 0xFFFF or b == a:
             return a, None, 0
-        return a, b, (o * 16 + G // 2) // G
+        if o * 2 <= G // 2:                               # near the place: its picture as it is
+            return a, None, 0
+        return min(a, b), max(a, b), 8                    # else the two half and half (the same from either side)
 
     def blended(self, a, b, m):
         """the 80 columns shown: a's, with the rows of those b has the same surfaces in moved m sixteenths of

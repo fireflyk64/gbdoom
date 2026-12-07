@@ -1019,12 +1019,7 @@ Main:
     call Move
     call Game
 .nogame
-.wp ld a, [wPresent]            ; the last map still to be copied: it is not ours to write yet
-    cp 2
-    jr nz, .go
-    halt
-    jr .wp
-.go
+.go                             ; (the renderer waits for the last map to be copied before it writes this one)
     ld a, 1
     ld [wPhase], a
     call RenderHybrid

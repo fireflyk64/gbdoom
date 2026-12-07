@@ -30,9 +30,9 @@ flat surfaces in the level's colours with black outlines. The view is the screen
   an edge between surfaces both have runs straight from one row to the other and its cells come from the edge
   table; where the boundaries differ, the band between is drawn flat in two parts with an upright line.
   There are no walls, sight lines or draw order at run time.
-- **Between places** the view is mixed: the columns are the nearest place's, and where the next place along the
-  way the player is off it has the same surfaces in a column, its rows are moved toward that place's by how
-  far he is between them. Walls grow and slide as he walks; the window is remade each time that changes.
+- **Between places** there is one picture in between: near a place the view is that place's own; further off,
+  the two places half and half (the columns of one, with the rows of those the other has the same surfaces in
+  moved half way). Finer steps were tried and cost more pictures than there is time to draw.
 - **Colours** (`tools/colours.py`, `tools/edata.py`): a palette is three colours and black. The build chooses
   sixteen of the level's colours and eight palettes for the whole level, so a surface's colour never changes
   as the player walks, with tables from a cell's surfaces to its palette and tile. About 73% of cells get
