@@ -28,6 +28,7 @@ gRec: dw
 gVis: dw
 gKind: ds 8
 gSightUsed: db
+gSee: db                        ; the thing last looked for
 gDx: dw
 gDy: dw
 
@@ -47,6 +48,12 @@ InitGame::
     ld [wThDirty], a
     ld a, $5A
     ld [wRnd], a
+    ld hl, THINGS + TH_N * 16   ; no fireballs in flight
+    ld b, N_MISSILES * 16
+    xor a
+.mz ld [hl+], a
+    dec b
+    jr nz, .mz
     ; the sight: the last sprite, in the middle of the view; its two pictures
     ld hl, $FE00 + 39 * 4
     ld a, 64 + 16 - 8
@@ -113,8 +120,13 @@ InitGame::
     add hl, bc
     ld a, [hl]
     ld [de], a
+    inc de                      ; (no clear line to it found yet)
+    xor a
+    ld [de], a
+    inc de
+    ld [de], a
     ld a, e
-    add 8
+    add 6
     ld e, a
     jr nc, .n
     inc d
@@ -176,6 +188,10 @@ Game::
 .nofire
     push bc
     call Doors
+    pop bc
+    push bc
+    call Missiles
+    call SeeOne
     pop bc
     ld a, [wScan]
     cp SCAN_T
@@ -307,54 +323,21 @@ Game::
     call .gone
     jp .next
 .enemy
-    ; ---- an enemy: asleep until seen; then it comes on, and now and then shoots
-    ld a, TH_BK
-    ROMBANK
-    ld a, [gIdx]
-    ld c, a
-    rrca
-    rrca
-    rrca
-    and $1F
-    ld e, a
-    ld d, 0
-    LDHL16 gVis
-    add hl, de
-    ld a, c
-    and 7
-    ld e, a
-    ld a, [hl]
-    ld hl, BitTab
-    add hl, de
-    and [hl]
-    ld c, a                     ; not 0: in sight
+    ; ---- an enemy: asleep until there is a clear line between it and the player; then it comes on, and now
+    ; and then attacks
     LDHL16 gRec
-    ld de, T_STATE
+    ld de, T_SEEN
     add hl, de
+    ld c, [hl]                  ; not 0: in sight
+    dec hl
+    dec hl
+    dec hl
     ld a, [hl]
     cp 2
     jr nz, .awake
     ld a, c
     or a
     jp z, .next
-    ld a, [gDx + 1]
-    add WAKE_R
-    cp 2 * WAKE_R
-    jp nc, .next
-    ld a, [gDy + 1]
-    add WAKE_R
-    cp 2 * WAKE_R
-    jp nc, .next
-    ld a, [gSightUsed]          ; and with a clear line to the player (one such look a turn: it is dear)
-    or a
-    jp nz, .next
-    inc a
-    ld [gSightUsed], a
-    call .tsight
-    jp c, .next
-    LDHL16 gRec
-    ld de, T_STATE
-    add hl, de
     ld [hl], 3
     jp .next
 .awake
@@ -388,8 +371,6 @@ Game::
     ld [hl+], a
     ld a, [wNY + 1]
     ld [hl], a
-    ld a, 1
-    ld [wThDirty], a
 .stay
     LDHL16 gRec                 ; its other step
     ld de, T_KIND
@@ -399,8 +380,8 @@ Game::
     ld a, 1
     ld [wThDirty], a
     pop bc
-    ld a, c                     ; in sight and within 768: one look in twenty it shoots, and hits half the time:
-    or a                        ;   3 to 10 off the player
+    ld a, c                     ; in sight and within 768: one look in twenty it attacks
+    or a
     jp z, .next
     ld a, [gDx + 1]
     add 3
@@ -413,44 +394,27 @@ Game::
     call Rnd
     cp 12
     jp nc, .next
-    call Rnd
-    rrca
-    jp c, .next
-    call .tsight
-    jp c, .next
-    LDHL16 gRec                 ; its firing picture
+    LDHL16 gRec                 ; its attacking picture
     ld de, T_KIND
     add hl, de
     ld a, [gKind + 7]
     ld [hl], a
+    ld a, [gKind + 1]
+    or a
+    jr z, .shot
+    call Fireball               ; (close by it claws instead: as a shot that hits)
+    jp nc, .next
+    jr .claw
+.shot
+    call Rnd                    ; a shot hits half the time: 3 to 10 off the player
+    rrca
+    jp c, .next
+.claw
     call Rnd
     and 7
     add 3
     ld b, a
-    ld a, [wArmor]              ; armor takes a third of it
-    or a
-    jr z, .hp
-    ld c, a
-    ld a, b
-    srl a
-    srl a
-    inc a
-    ld d, a
-    ld a, c
-    sub d
-    jr nc, .ar
-    xor a
-.ar ld [wArmor], a
-    ld a, b
-    sub d
-    ld b, a
-.hp ld a, [wHealth]
-    sub b
-    jr z, .dead
-    jr c, .dead
-    ld [wHealth], a
-    ld a, 1
-    ld [wHudDirty], a
+    call Hurt
 .next
     LDHL16 gRec
     ld de, 16
@@ -461,18 +425,6 @@ Game::
     cp TH_N
     jp nz, .thing
     ret
-.dead                           ; the player is dead: the level again
-    jp Start
-.tsight                         ; carry: no clear line between the thing and the player
-    LDHL16 gRec
-    ld de, gTx
-    ld b, 4
-.ts ld a, [hl+]
-    ld [de], a
-    inc de
-    dec b
-    jr nz, .ts
-    jp Sight
 .abs
     bit 7, h
     ret z
@@ -674,6 +626,405 @@ HudStats::
     ld [hl+], a
     xor a
     ld [hl+], a
+    ret
+
+; b = what the player is hurt by: his armor takes a third of it; at no health the level starts again
+Hurt:
+    ld a, [wArmor]
+    or a
+    jr z, .hp
+    ld c, a
+    ld a, b
+    srl a
+    srl a
+    inc a
+    ld d, a
+    ld a, c
+    sub d
+    jr nc, .ar
+    xor a
+.ar ld [wArmor], a
+    ld a, b
+    sub d
+    ld b, a
+.hp ld a, [wHealth]
+    sub b
+    jp z, Start
+    jp c, Start
+    ld [wHealth], a
+    ld a, 1
+    ld [wHudDirty], a
+    ret
+
+; a clear line from the player to a thing is dear to look for: one thing each time the rules run, in turn.
+; Those out of range (1024 each way) or that the player's subsector cannot see at all cost nothing
+SeeOne:
+    ld a, [wSsec]
+    ld e, a
+    ld a, [wSsec + 1]
+    ld d, a
+    ld hl, TH_VIS
+    ld b, TH_VISW
+.vw add hl, de
+    dec b
+    jr nz, .vw
+    ld a, l
+    ld [gVis], a
+    ld a, h
+    ld [gVis + 1], a
+    ld b, 24                    ; at most so many passed over at a time
+.one
+    push bc
+    ld a, [gSee]
+    inc a
+    cp TH_N
+    jr c, .i
+    xor a
+.i  ld [gSee], a
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld de, THINGS
+    add hl, de
+    push hl
+    ld de, T_STATE
+    add hl, de
+    ld a, [hl]
+    pop hl
+    or a
+    jp z, .nx
+    push hl
+    ld de, gTx
+    ld b, 4
+.cp ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .cp
+    ldh a, [hPX]
+    ld e, a
+    ldh a, [hPX + 1]
+    ld d, a
+    ld a, [gTx]
+    sub e
+    ld a, [gTx + 1]
+    sbc d
+    add 4
+    cp 8
+    jr nc, .out
+    ldh a, [hPY]
+    ld e, a
+    ldh a, [hPY + 1]
+    ld d, a
+    ld a, [gTy]
+    sub e
+    ld a, [gTy + 1]
+    sbc d
+    add 4
+    cp 8
+    jr nc, .out
+    ld a, TH_BK
+    ROMBANK
+    ld a, [gSee]
+    ld c, a
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld e, a
+    ld d, 0
+    LDHL16 gVis
+    add hl, de
+    ld a, c
+    and 7
+    ld e, a
+    ld a, [hl]
+    ld hl, BitTab
+    add hl, de
+    and [hl]
+    jr z, .out
+    call Sight
+    ld a, 0
+    jr c, .set
+    inc a
+.set
+    pop hl
+    ld de, T_SEEN
+    add hl, de
+    cp [hl]
+    jr z, .done
+    ld [hl], a
+    ld a, 1
+    ld [wThDirty], a
+.done
+    pop bc
+    ret
+.out
+    pop hl
+    ld de, T_SEEN
+    add hl, de
+    ld a, [hl]
+    or a
+    jr z, .nx
+    ld [hl], 0
+    ld a, 1
+    ld [wThDirty], a
+.nx pop bc
+    dec b
+    jp nz, .one
+    ret
+
+; an imp throws a fireball at the player: a thing that flies 4 to 8 a VBlank until it meets him or a wall.
+; Carry: the player is too close to throw at
+Fireball:
+    LDHL16 gDx                  ; the way to the player, halved until it is a step
+    NEG_HL
+    ld d, h
+    ld e, l
+    LDHL16 gDy
+    NEG_HL
+    ld b, 10
+.sh push hl
+    call Game.abs
+    ld a, h
+    or a
+    jr nz, .big
+    ld a, l
+    cp 8
+    jr nc, .big
+    push de
+    ld h, d
+    ld l, e
+    call Game.abs
+    pop de
+    ld a, h
+    or a
+    jr nz, .big
+    ld a, l
+    cp 8
+    jr nc, .big
+    pop hl
+    jr .ok
+.big
+    pop hl
+    sra h
+    rr l
+    sra d
+    rr e
+    dec b
+    jr nz, .sh
+.ok ld a, b
+    cp 7                        ; halved under 4 times: within 64 or so
+    jr c, .far
+    scf
+    ret
+.far
+    ld c, l                     ; e, c = the step in x, y
+    ld hl, THINGS + TH_N * 16 + T_STATE
+    ld b, N_MISSILES
+.fs ld a, [hl]
+    or a
+    jr z, .free
+    push de
+    ld de, 16
+    add hl, de
+    pop de
+    dec b
+    jr nz, .fs
+    or a
+    ret
+.free
+    ld a, l
+    sub T_STATE
+    ld l, a
+    jr nc, .f1
+    dec h
+.f1 push de
+    push hl
+    LDHL16 gRec
+    pop de
+    ld b, 4
+.fc ld a, [hl+]                 ; from where the imp is
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .fc
+    ld a, TH_KFIRE
+    ld [de], a
+    inc de
+    inc hl
+    ld a, [hl+]                 ; at chest height
+    add 24
+    ld [de], a
+    inc de
+    ld a, [hl]
+    adc 0
+    ld [de], a
+    inc de
+    ld a, 1
+    ld [de], a
+    inc de
+    pop hl                      ; (was de: the x step in l)
+    ld a, l
+    ld [de], a
+    inc de
+    ld a, c
+    ld [de], a
+    inc de
+    ld a, 1
+    ld [de], a
+    ld [wThDirty], a
+    inc de
+    xor a
+    ld [de], a                  ; how long it has flown
+    ret
+
+; the fireballs in flight.  b = VBlanks gone by
+Missiles:
+    ld a, b
+    ld [gDx], a
+    ld hl, THINGS + TH_N * 16
+    ld b, N_MISSILES
+.m  push bc
+    push hl
+    ld de, T_STATE
+    add hl, de
+    ld a, [hl+]
+    or a
+    jp z, .nx
+    ld a, [hl+]                 ; its step
+    ld b, a
+    ld c, [hl]
+    pop hl
+    push hl
+    ld a, b                     ; (the steps' signs, for their high bytes)
+    rla
+    sbc a
+    ldh [hT0], a
+    ld a, c
+    rla
+    sbc a
+    ldh [hT1], a
+    ld a, [gDx]
+    ld d, a
+.st ld a, b                     ; x
+    add [hl]
+    ld [hl+], a
+    ldh a, [hT0]
+    adc [hl]
+    ld [hl+], a
+    ld a, c                     ; y
+    add [hl]
+    ld [hl+], a
+    ldh a, [hT1]
+    adc [hl]
+    ld [hl-], a
+    dec hl
+    dec hl
+    dec d
+    jr nz, .st
+    ld a, [hl+]
+    ld [wNX], a
+    ld e, a
+    ld a, [hl+]
+    ld [wNX + 1], a
+    ld d, a
+    ld a, 1
+    ld [wThDirty], a
+    ldh a, [hPX]                ; at the player (within 24 each way)?
+    sub e
+    ld e, a
+    ldh a, [hPX + 1]
+    sbc d
+    ld d, a
+    ld a, [hl+]
+    ld [wNY], a
+    ld c, a
+    ld a, [hl]
+    ld [wNY + 1], a
+    ld b, a
+    ld h, d
+    ld l, e
+    call Game.abs
+    ld a, h
+    or a
+    jr nz, .wall
+    ld a, l
+    cp 24
+    jr nc, .wall
+    ldh a, [hPY]
+    sub c
+    ld l, a
+    ldh a, [hPY + 1]
+    sbc b
+    ld h, a
+    call Game.abs
+    ld a, h
+    or a
+    jr nz, .wall
+    ld a, l
+    cp 24
+    jr nc, .wall
+    pop hl
+    push hl
+    ld de, T_STATE
+    add hl, de
+    ld [hl], 0
+    call Rnd                    ; 3 to 24
+    and 7
+    inc a
+    ld b, a
+    add a
+    add b
+    ld b, a
+    call Hurt
+    jr .nx
+.wall                           ; every 8 VBlanks or so: no clear line from the player to it any more (it has
+    pop hl                      ;   gone into a wall), or it has flown too long: gone
+    push hl
+    ld de, 11
+    add hl, de
+    ld a, [gDx]
+    ld b, a
+    ld a, [hl]
+    ld c, a
+    add b
+    ld [hl], a
+    cp 200
+    jr nc, .gone
+    xor c
+    and $F8
+    jr z, .nx
+    ld a, [wNX]
+    ld [gTx], a
+    ld a, [wNX + 1]
+    ld [gTx + 1], a
+    ld a, [wNY]
+    ld [gTy], a
+    ld a, [wNY + 1]
+    ld [gTy + 1], a
+    ld a, [gDx]
+    push af
+    call Sight
+    pop bc
+    ld a, b
+    ld [gDx], a
+    jr nc, .nx
+.gone
+    pop hl
+    push hl
+    ld de, T_STATE
+    add hl, de
+    ld [hl], 0
+.nx pop hl
+    ld de, 16
+    add hl, de
+    pop bc
+    dec b
+    jp nz, .m
     ret
 
 ; ---- doors.  Button B by one opens it (2 a VBlank up to its height), it waits, and comes down again

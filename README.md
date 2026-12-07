@@ -62,8 +62,10 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
   player and shoot; an enemy shot dead leaves its body; the player's death starts the level again. Button B
   opens a door by the player (it rises, waits and comes down again); the way out's switch starts the level
   again for now. The pistol shows at the bottom of the view, and a sight in the middle bursts when it fires.
-  Enemies have two steps, a firing picture and a falling one. Waking, an enemy's shot and the player's are each
-  checked along a true line of sight (the blockmap's lines against the ray; a shut door stops it). Not yet:
+  Enemies have two steps, a firing picture and a falling one; the imp throws a fireball (a thing that flies
+  at the player until it meets him or a wall) and claws close by. Lines of sight are true ones (the blockmap's
+  lines against the ray; a shut door stops it): the rules look for one thing's each time they run, in turn,
+  and a thing is drawn, wakes and attacks only with it; the player's shot is checked on its own. Not yet:
   lifts, the other weapons, barrels, the next level, sound.
 - The far panoramas of E1M1 are 908 places, about 1 MB; the ROM is 2 MB.
 - Not tried on hardware.

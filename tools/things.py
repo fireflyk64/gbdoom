@@ -18,16 +18,18 @@ KINDS = {3004: ('POSSA1', 'zombieman'), 9: ('SPOSA1', 'shotgun guy'), 3001: ('TR
          -1: ('POSSL0', 'dead zombieman'), -2: ('SPOSL0', 'dead shotgun guy'), -3: ('TROOM0', 'dead imp'),
          -11: ('POSSB1', 'zombieman, second step'), -12: ('POSSF1', 'zombieman firing'), -13: ('POSSJ0', 'zombieman falling'),
          -21: ('SPOSB1', 'shotgun guy, second step'), -22: ('SPOSF1', 'shotgun guy firing'), -23: ('SPOSJ0', 'shotgun guy falling'),
+         -40: ('BAL1A0', 'fireball'),
          -31: ('TROOB1', 'imp, second step'), -32: ('TROOF1', 'imp attacking'), -33: ('TROOK0', 'imp falling')}
 # pictures of one creature share its palette
 OF = {-1: 3004, -11: 3004, -12: 3004, -13: 3004, -2: 9, -21: 9, -22: 9, -23: 9, -3: 3001, -31: 3001, -32: 3001, -33: 3001}
 # what a kind is to the rules: (class: 0 nothing, 1 picked up, 2 enemy; which of the player's numbers it adds to
 # (0 health, 1 armor, 2 bullets, 3 shells), how much, up to what; an enemy's health; the kind it becomes when it
-# dies (class 3: after a moment); an enemy's other step; its firing picture)
+# dies (class 3: after a moment); an enemy's other step; its firing picture.  An enemy's second number: 1: it
+# throws a fireball, not a shot)
 RULES = {3004: (2, 0, 0, 0, 20, -13, -11, -12), -11: (2, 0, 0, 0, 20, -13, 3004, -12), -12: (2, 0, 0, 0, 20, -13, 3004, -12),
          9: (2, 0, 0, 0, 30, -23, -21, -22), -21: (2, 0, 0, 0, 30, -23, 9, -22), -22: (2, 0, 0, 0, 30, -23, 9, -22),
-         3001: (2, 0, 0, 0, 60, -33, -31, -32), -31: (2, 0, 0, 0, 60, -33, 3001, -32), -32: (2, 0, 0, 0, 60, -33, 3001, -32),
-         -13: (3, 0, 0, 0, 0, -1), -23: (3, 0, 0, 0, 0, -2), -33: (3, 0, 0, 0, 0, -3),
+         3001: (2, 1, 0, 0, 60, -33, -31, -32), -31: (2, 1, 0, 0, 60, -33, 3001, -32), -32: (2, 1, 0, 0, 60, -33, 3001, -32),
+         -40: (4,), -13: (3, 0, 0, 0, 0, -1), -23: (3, 0, 0, 0, 0, -2), -33: (3, 0, 0, 0, 0, -3),
          2014: (1, 0, 1, 200), 2015: (1, 1, 1, 200), 2011: (1, 0, 10, 100), 2012: (1, 0, 25, 100),
          2018: (1, 1, 100, 100), 2019: (1, 1, 200, 200), 2007: (1, 2, 10, 200), 2048: (1, 2, 50, 200),
          2008: (1, 3, 4, 50), 2049: (1, 3, 20, 50), 2001: (1, 3, 8, 50), 2002: (1, 2, 20, 200)}
@@ -35,7 +37,7 @@ RULES = {3004: (2, 0, 0, 0, 20, -13, -11, -12), -11: (2, 0, 0, 0, 20, -13, 3004,
 SCALES = [1 / 8, 1 / 6, 1 / 4, 1 / 3, 1 / 2, 3 / 4, 1]
 MAXW = 32                                # no wider than four sprites (ten fit on a line), no taller than four
 MAXH = 64
-NPAL = 7                                 # sprite palettes the kinds share (the eighth is the weapon's)
+NPAL = 6                                 # sprite palettes the kinds share (then the fireball's, the weapon's)
 
 
 def patch(wad, name):
@@ -92,8 +94,8 @@ def build(wad):
         except Exception:
             continue
     # eight palettes between them: the kinds whose three colours are most alike share one
-    groups = [[t] for t in pics if t not in OF]
-    cens = [np.sort(three(pics[t][0]), axis=0) for t in pics if t not in OF]
+    groups = [[t] for t in pics if t not in OF and t != -40]
+    cens = [np.sort(three(pics[t][0]), axis=0) for t in pics if t not in OF and t != -40]
     while len(groups) > NPAL:
         best = None
         for i in range(len(groups)):
@@ -109,6 +111,10 @@ def build(wad):
         for t in g + [v for v in pics if OF.get(v) in g]:
             img, lo, to = pics[t]
             out[t] = (KINDS[t][1], cen, [sized(img, lo, to, s, cen) for s in SCALES], p)
+    if -40 in pics:                                     # the fireball: its own colours, and twice the size to be seen
+        img, lo, to = pics[-40]
+        cen = three(img)
+        out[-40] = (KINDS[-40][1], cen, [sized(img, lo, to, min(2 * s, 2), cen) for s in SCALES], NPAL)
     return {t: out[t] for t in KINDS if t in out}
 
 
@@ -168,7 +174,7 @@ def data(wad, lv, lab):
                 banks.append(bytearray())
             frames += struct.pack('<BBBBHBB', W8, H16, ox, oy, 0x4000 + len(banks[-1]), len(banks) - 1, pal)
             banks[-1] += d
-    pals = [None] * NPAL
+    pals = [None] * (NPAL + 1)
     for t in kinds:
         pals[K[t][3]] = K[t][1]
     opal = bytearray()
@@ -224,7 +230,7 @@ def data(wad, lv, lab):
     for c in wcen:
         r, g_, b = (int(v) >> 3 for v in c)
         opal += struct.pack('<H', r | g_ << 5 | b << 10)
-    return dict(weapon=bytes(weapon), cross=bytes(xt), xattr=best[1], doors=bytes(doors), rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
+    return dict(kfire=kinds.index(-40), weapon=bytes(weapon), cross=bytes(xt), xattr=best[1], doors=bytes(doors), rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
                 opal=bytes(opal), thr=thr, lku=round(256 * math.log2(kk * 16)))
 
 

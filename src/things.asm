@@ -7,6 +7,8 @@ DEF THINGS      EQU $D600       ; WRAM bank 1: the things, 16 bytes each: x, y, 
 DEF T_KIND      EQU 4
 DEF T_STATE     EQU 7           ; 0 gone, 1 there, 2 an enemy asleep, 3 awake
 DEF T_HEALTH    EQU 8
+DEF T_SEEN      EQU 10
+DEF N_MISSILES  EQU 4           ; fireballs in flight: the records after the level's things; +8, +9: their step a VBlank
 
 SECTION "tvars", WRAM0
 wOamCur:: db                    ; which of the two sprite tables is shown
@@ -242,26 +244,8 @@ Things::
     ld [tN], a
     ld [tIdx], a
 .thing
-    ld a, TH_BK
-    ROMBANK
     ld a, [tIdx]
     ld c, a
-    rrca
-    rrca
-    rrca
-    and $1F
-    ld e, a
-    ld d, 0
-    LDHL16 tVis
-    add hl, de
-    ld a, c
-    and 7
-    ld e, a
-    ld a, [hl]
-    ld hl, BitTab
-    add hl, de
-    and [hl]
-    jp z, .next
     ld l, c                     ; its record: 16 bytes in RAM
     ld h, 0
     add hl, hl
@@ -297,7 +281,13 @@ Things::
     ld [tFloor], a
     ld a, [hl+]
     ld [tFloor + 1], a
-    ld a, [hl]                  ; gone?
+    ld a, [hl+]                 ; gone?  Else: has a clear line to it been found (the rules look, a thing a turn)?
+    or a
+    jr z, .gone
+    inc hl
+    inc hl
+    ld a, [hl]
+.gone
     pop bc
     or a
     jp z, .next
@@ -423,10 +413,10 @@ Things::
     ld a, [hl+]
     ld h, [hl]
     ld l, a
-    ld a, h                     ; sixteenths of a row -> rows, no more than 120
-    cp 8
+    ld a, h                     ; sixteenths of a row -> rows, no more than 64: a thing close by (its picture
+    cp 4                        ;   as big as there is) stands on the view's bottom edge, not under it
     jr c, .e1
-    ld a, 120
+    ld a, 64
     jr .e2
 .e1 swap a
     and $F0
@@ -435,9 +425,9 @@ Things::
     swap a
     and $0F
     or h
-    cp 120
+    cp 64
     jr c, .e2
-    ld a, 120
+    ld a, 64
 .e2 ld b, a
     ldh a, [hT1]
     bit 7, a
@@ -446,9 +436,25 @@ Things::
     add b                       ; below the eye
     jr .fy
 .up sub b
-    jr nc, .fy
-    xor a
+    jp c, .next                 ; its feet above the view's top: not shown
 .fy ld [tFy], a
+    ld a, [tKind]               ; enemies and what they throw come before the furniture: as if four times nearer
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld bc, ThKinds
+    add hl, bc
+    ld a, [hl]
+    cp 2
+    jr c, .plain
+    ld a, [tLogD + 1]
+    sub 2
+    jr nc, .pr
+    xor a
+.pr ld [tLogD + 1], a
+.plain
     ; among the nearest? a free place, or the furthest one's if this is nearer
     ld a, [tN]
     cp TH_MAX
@@ -508,7 +514,7 @@ Things::
     ld hl, tIdx
     inc [hl]
     ld a, [hl]
-    cp TH_N
+    cp TH_N + N_MISSILES
     jp nz, .thing
     ; ---- the table: the nearest first, while there are sprites left
     ld h, HIGH(wOamB)

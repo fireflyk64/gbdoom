@@ -252,7 +252,7 @@ def main():
         bank += 1
     w('th_opal.bin', T['opal']); w('th_thr.bin', T['thr']); w('th_kinds.bin', T['rules'])
     w('th_cross.bin', T['cross']); w('th_doors.bin', T['doors'])
-    inc += [f'DEF TH_XATTR EQU {T["xattr"]}', f'DEF N_DOORS EQU {len(T["doors"]) // 8}']
+    inc += [f'DEF TH_XATTR EQU {T["xattr"]}', f'DEF N_DOORS EQU {len(T["doors"]) // 8}', f'DEF TH_KFIRE EQU {T["kfire"]}']
     ff = bytearray([0xFF]) * 256
     for f in range(3):
         ff[hydata.SOLID_TILE + f] = f
