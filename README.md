@@ -18,42 +18,39 @@ D-pad: turn and walk. The number at the bottom right is how many 60ths of a seco
 ## How a frame is made
 
 The picture is a strip of the cylinder round the player: 640 pixels a turn, 8-pixel cells, 80 cells a turn,
-in four colours (white floors and ceilings, two greys for walls, black outlines). `tools/hybrid.py` is the
-renderer in Python, in the Game Boy's integer arithmetic; `src/near.asm` is the same, line for line.
+in four colours (white floors and ceilings, two greys for walls, black outlines). The view is the screen's
+left 128 pixels.
 
-- **Far things** are not drawn at all. The build (`tools/pano.py`, `tools/hydata.py`) makes, for a place every
-  64 units, a panorama of everything further than about 384 units, already as tile numbers and attributes.
-  The ROM unpacks the panorama of the place nearest the player and copies the part in view into the map.
-- **Near walls** (within 384 units; listed per subsector and eighth of a turn, front to back, by
-  `tools/script.py`) are written over it as cells straight from their edges. A wall at distance `d` along its
-  normal is `d / cos(t)` away along a ray at angle `t` from that normal, so the row of a height `h` at a cell
-  boundary is `64 - (h - eye) * K * cos(t) / d`: three table lookups (logs) and an add, no multiply or divide.
-  Between two cell boundaries an edge is straight, and its two rows pick the atlas tile.
-- A cell is open (the far panorama shows), closed, or waiting: an edge with a doorway on one side, or a
-  wall's end, takes its other colour from what is drawn behind or beside it later, or from the far cell.
-- **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`.
-- The map is double buffered and swapped in VBlank. Nothing is done per scan line but the status bar's split.
+- **The build** (`tools/pano.py`, `tools/panoedge.py`, `tools/edgepack.py`, `tools/edata.py`) makes, for a
+  place every 22 units of the level, the whole turn seen from it, and keeps it as edges: at each of the 80
+  cell boundaries, the surfaces down the column and the rows where they change, with where a wall's end falls
+  between two boundaries. Packed in bytes, each place on its own: about 425 bytes, 3.5 MB for E1M1.
+- **The ROM** (`src/edges.asm`, which is `tools/edgeview.py` line for line) unpacks the place nearest the
+  player when he comes to it, and makes each cell column of the view from the two boundaries either side:
+  an edge between surfaces both have runs straight from one row to the other and its cells come from the edge
+  table; where the boundaries differ, the band between is drawn flat in two parts with an upright line.
+  There are no walls, sight lines or draw order at run time.
+- **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`; only
+  the columns that come into the window are made.
+- The map is double buffered and swapped in VBlank. Nothing is done per scan line but the bar's split.
 
-The earlier renderer (BSP walk, columns of runs, cells classified from columns) is still in the tree in
-Python (`tools/engine.py`, `tools/cells.py`): the build uses it to make the far panoramas' cells and the
-junction tiles. Its assembly is gone from the ROM but for the helpers in `src/render.asm`.
+Earlier renderers are in the history and partly in the tree: the first (BSP walk, columns of runs:
+`tools/engine.py`, `tools/cells.py`), and a hybrid of stored far panoramas with near walls drawn in real time
+(`tools/hybrid.py`, `tools/hydata.py`, `src/near.asm`, no longer built).
 
 ## Checked against a reference
 
 `tools/check.py` runs the ROM in an emulator, puts the player at views all over the level, and compares the
-map it made, cell for cell, with `tools/hybrid.py`'s. `tools/hybtest.py` and `tools/panolab.py` compare the
-reference itself with true pictures; `tools/panowalk.py` makes a video of a walk.
+map it made, cell for cell, with `tools/edgeview.py`'s from the same stored place. `tools/edgeview.py` itself
+compares what a stored place gives with the exact picture; `tools/panoedgewalk.py` makes a video of a walk.
 
 ## Where it stands
 
 - E1M1: 40 of 40 test views identical to the reference.
-- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second, and only the columns that come
-  into the window are drawn for it. The view is the screen's left 128 pixels (a black panel, the window layer,
-  covers the rest: a narrower view is less to draw). A whole window after a step takes 3.8 VBlanks on average
-  over the test views and 7.3 at worst (the renderer before the hybrid: 12.7 and 19). While the player walks, the window
-  is redrawn in halves by turns, a half every 2 to 4 VBlanks in most of E1M1 (15 to 29 a second; the start
-  room is the slowest, about 6 VBlanks a half); when nothing changes nothing is drawn. The aim is 30 whole
-  pictures a second.
+- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window takes 2.5 VBlanks on
+  average over the test views and 3.6 at worst, in plain code (the hybrid: 3.8 and 7.3); a new place also has to
+  be unpacked. Walking, the picture changes when the player comes to the next place, every 22 units.
+- A stored place has the doors shut: an opened door still looks shut (it does let the player through).
 - Things (enemies, pickups, lamps) are hardware sprites (`tools/things.py`, `src/things.asm`): their pictures
   come from the WAD at build time, at seven sizes in three colours; the nearest six a table says the player's
   subsector can see are shown, moved with the scroll while turning.

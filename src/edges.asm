@@ -55,6 +55,7 @@ eBand: db                       ; the boundaries differ: the rows where, from, t
 eB0: db
 eB1: db
 eY0: db
+eCy: db
 eJT: db                         ; the first edge of the top list not yet wholly above the row; of the bottom list
 eJB: db
 eMap: dw
@@ -76,6 +77,10 @@ eYl: ds 16                      ; the joined edges: row at the left boundary, at
 eYr: ds 16
 eZa: ds 16                      ;   the surface above, below
 eZb: ds 16
+
+SECTION "erng", WRAM0, ALIGN[5]
+eFirst: ds 16                   ; the cell rows a joined edge crosses: from,
+eLast: ds 16                    ;   to before
 
 SECTION "edges", ROM0
 RenderHybrid::
@@ -642,6 +647,7 @@ CellColumn:
 .rows
     xor a
     ld [eY0], a
+    ld [eCy], a
     ld [eJT], a
     ld a, [eTopN]
     ld [eJB], a
@@ -687,7 +693,9 @@ CellColumn:
     ld [hl+], a
     jr nc, .nc
     inc [hl]
-.nc ld a, [eY0]
+.nc ld hl, eCy
+    inc [hl]
+    ld a, [eY0]
     add 8
     ld [eY0], a
     cp 128
@@ -725,6 +733,36 @@ CellColumn:
     res 4, l
     pop af
     ld [hl], a
+    ld b, a                     ; the cell rows it crosses: from, to before (so most rows need no table)
+    set 4, l
+    ld a, [hl]
+    res 4, l
+    cp b
+    jr nc, .o1
+    ld d, a
+    ld a, b
+    ld b, d
+.o1 add 7
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld d, a
+    ld a, b
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld b, a
+    push hl
+    ld h, HIGH(eFirst)
+    ld a, LOW(eFirst)
+    or c
+    ld l, a
+    ld [hl], b
+    set 4, l
+    ld [hl], d
+    pop hl
     set 5, l
     ld a, [tZa]
     ld [hl], a
@@ -855,7 +893,17 @@ SlopeCell:
     ld c, [hl]
     ld a, [tEnd]
     cp c
-    jr z, .past
+    jp z, .past
+    ld h, HIGH(eFirst)
+    ld a, LOW(eFirst)
+    or c
+    ld l, a
+    ld a, [eCy]
+    cp [hl]
+    jr c, .above
+    set 4, l
+    cp [hl]
+    jr nc, .below
     call ELook
     cp $FE
     jr z, .below
@@ -879,6 +927,16 @@ SlopeCell:
     ld a, [tEnd]
     cp c
     jr z, .emit
+    ld h, HIGH(eFirst)
+    ld a, LOW(eFirst)
+    or c
+    ld l, a
+    ld a, [eCy]
+    cp [hl]
+    jr c, .emit
+    set 4, l
+    cp [hl]
+    jr nc, .more
     call ELook
     cp $FF
     jr z, .emit
@@ -904,7 +962,7 @@ SlopeCell:
 .below
     LDHL16 tJs
     inc [hl]
-    jr .adv
+    jp .adv
 .above                          ; all above edge c: the surface over it
     ld h, HIGH(eZa)
     ld a, LOW(eZa)
