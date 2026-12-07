@@ -108,6 +108,37 @@ class Data:
         pickle.dump(out, open(path, 'wb'))
         return out
 
+    def tile_columns(self, cache='build'):
+        """per place: the finished cells (tile, attributes) of its cell columns where a wall's end falls (the two
+        boundaries' surfaces differ): the ROM copies these for a place's own picture instead of working them out.
+        [column][runs, 16 rows in all: tile, then palette | bank << 3 | flips << 4 | (rows - 1) << 6 for up to 3
+        rows, or ... | $C0 and the rows in a third byte] ..., $FF"""
+        T = self.colour_tables()
+        h = hashlib.sha1(pickle.dumps(([bytes(p) for p in self.packed], sorted(T.items()), 2))).hexdigest()[:16]
+        path = os.path.join(cache, f'etiles_{h}.pickle')
+        if os.path.exists(path):
+            return pickle.load(open(path, 'rb'))
+        out = []
+        for data in self.packed:
+            cols, splits = edgepack.unpack(data)
+            b = bytearray()
+            for c in range(80):
+                L, R = cols[c], cols[(c + 1) % 80]
+                if L[0] == R[0]:
+                    continue
+                cl = [self.enc(x, (0, 0)) for x in edgeview.cell_column(L, R, splits[(c + 1) % 80], full=True)]
+                b.append(c); i = 0
+                while i < 16:
+                    j = i
+                    while j < 16 and cl[j] == cl[i]:
+                        j += 1
+                    t, at = cl[i]; n = j - i
+                    a6 = at & 15 | (at & 0x60) >> 1
+                    b += bytes([t, a6 | (n - 1) << 6]) if n <= 3 else bytes([t, a6 | 0xC0, n]); i = j
+            out.append(bytes(b) + b'\xff')
+        pickle.dump(out, open(path, 'wb'))
+        return out
+
     def patch_bytes(self, i):
         return b''.join(bytes([d]) + struct.pack('<H', len(p)) + p for d, p in self.patches[i]) + b'\0'
 

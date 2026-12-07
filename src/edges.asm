@@ -6,6 +6,8 @@
 DEF BUF0        EQU $A000       ; cart RAM: two places unpacked: 80 columns each, 32 bytes a column: rows, split,
 DEF BUF1        EQU $AA00       ;   surfaces (16), rows (14)
 DEF MREC        EQU $B400       ; ... and the columns the view is made from: A's, mixed with B's
+DEF TFLAG0      EQU $B400       ; cart RAM bank 1: beside the two buffers' twins (the ready-made cells, 32 bytes a
+DEF TFLAG1      EQU $B480       ;   cell column), a flag a column: it has them
 DEF CEDGE       EQU $BE00       ; the block's colours: colour 0 * 16 + colour 1 -> the palette for an edge;
 DEF CUP         EQU $BF00       ;   left * 16 + right -> palette | slots, for an upright line
 DEF NWIN        EQU 18          ; cells drawn: the 16 or 17 seen and a margin to turn into
@@ -95,6 +97,7 @@ tZb: db
 tMin: db
 tMax: db
 tT: db
+tFlagLo: db
 tRecBase: db
 tYl: db
 tYr: db
@@ -272,6 +275,74 @@ RenderHybrid::
     jr c, .l1
     sub 80
 .l1 ld b, a
+IF E_TILES
+    ld a, [eMix]                ; a place's own picture: a wall-end column's cells are stored ready-made
+    or a
+    jr nz, .calc
+    ld a, 1
+    ld [rRAMB], a
+    ld a, [eSa]
+    or a
+    ld a, LOW(TFLAG0)
+    jr z, .cf
+    ld a, LOW(TFLAG1)
+.cf add b
+    ld l, a
+    ld h, HIGH(TFLAG0)
+    ld a, [hl]
+    or a
+    jr z, .nocache
+    push bc
+    ld l, b
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, [eSa]
+    or a
+    ld a, HIGH(BUF0)
+    jr z, .cb
+    ld a, HIGH(BUF1)
+.cb add h
+    ld d, a
+    ld e, l
+    ld a, [nC0]
+    ld hl, eK
+    add [hl]
+    and 31
+    ld l, a
+    ld h, HIGH(wMapT)
+    ld c, 16
+.tc ld a, [de]
+    ld [hl], a
+    set 4, e
+    ld a, [de]
+    res 4, e
+    inc e
+    inc h
+    inc h
+    ld [hl], a
+    dec h
+    dec h
+    ld a, l
+    add 32
+    ld l, a
+    jr nc, .t1
+    inc h
+.t1 dec c
+    jr nz, .tc
+    pop bc
+    xor a
+    ld [rRAMB], a
+    jp .colnext
+.nocache
+    xor a
+    ld [rRAMB], a
+.calc
+    ld a, b
+ENDC
     call .rec
     ld a, l
     ld [eL], a
@@ -293,11 +364,12 @@ RenderHybrid::
     and 31
     ld [eM], a
     call ColumnAny
+.colnext
     ld hl, eK
     inc [hl]
     ld a, [nKb]
     cp [hl]
-    jr nz, .col
+    jp nz, .col
     ret
 .rec                            ; a = column -> hl = its record
     ld l, a
@@ -1077,10 +1149,96 @@ LoadSlot:
     dec a
     ldh [hT2], a
     jp nz, .ucol
+IF E_TILES
+    ; ---- its wall-end columns' cells, ready-made: to cart RAM bank 1 (a flag a column, then 16 tiles, 16 attributes)
+    ld a, 1
+    ld [rRAMB], a
+    ld a, [uBase]
+    cp HIGH(BUF0)
+    ld hl, TFLAG0
+    jr z, .tf
+    ld hl, TFLAG1
+.tf push hl
+    xor a
+    ld b, 80
+.tz ld [hl+], a
+    dec b
+    jr nz, .tz
+    pop hl
+    ld a, l
+    ld [tFlagLo], a
+.te ld a, [de]
+    inc de
+    cp $FF
+    jr z, .tdone
+    ld c, a
+    ld a, [tFlagLo]
+    add c
+    ld l, a
+    ld h, HIGH(TFLAG0)
+    ld [hl], 1
+    ld l, c                     ; its 32 bytes: at 32 * column in the buffer's twin
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, [uBase]
+    add h
+    ld h, a
+    ld a, 16
+    ldh [hT1], a
+.tr ld a, [de]                 ; a run: tile; palette, bank, flips and rows - 1 (3: the rows follow)
+    inc de
+    ld c, a
+    ld a, [de]
+    inc de
+    ld b, a
+    and $30
+    add a
+    ldh [hT0], a
+    ld a, b
+    and $0F
+    push bc
+    ld b, a
+    ldh a, [hT0]
+    or b
+    pop bc
+    ldh [hT0], a
+    ld a, b
+    rlca
+    rlca
+    and 3
+    inc a
+    cp 4
+    jr nz, .tn
+    ld a, [de]
+    inc de
+.tn ld b, a
+    ldh a, [hT1]
+    sub b
+    ldh [hT1], a
+.tw ld [hl], c
+    set 4, l
+    ldh a, [hT0]
+    ld [hl], a
+    res 4, l
+    inc l
+    dec b
+    jr nz, .tw
+    ldh a, [hT1]
+    or a
+    jr nz, .tr
+    jr .te
+.tdone
+    xor a
+    ld [rRAMB], a
+ENDC
     ; ---- the patches of its doors that are open
     ld a, [uVar]
     or a
-    jr z, .pdone
+    jp z, .pdone
     ld hl, tPatch
     ld a, [hl+]
     ld [rROMB0], a
@@ -1090,10 +1248,10 @@ LoadSlot:
     ld h, [hl]
     ld l, a
     or h
-    jr z, .pdone
+    jp z, .pdone
 .pl ld a, [hl+]                 ; which door; how many bytes follow
     or a
-    jr z, .pdone
+    jp z, .pdone
     ld b, a
     ld a, [hl+]
     ld e, a
@@ -1113,6 +1271,35 @@ LoadSlot:
     ld a, [hl+]
     ldh [hT2], a
 .pc ld a, [hl+]                 ; a column: its record over the one unpacked
+IF E_TILES
+    push hl                     ; (the ready-made cells of the cell columns either side of it no longer hold)
+    push af
+    ld c, a
+    ld a, 1
+    ld [rRAMB], a
+    ld a, [uBase]
+    cp HIGH(BUF0)
+    ld a, LOW(TFLAG0)
+    jr z, .pf
+    ld a, LOW(TFLAG1)
+.pf ld b, a
+    add c
+    ld l, a
+    ld h, HIGH(TFLAG0)
+    ld [hl], 0
+    ld a, c
+    or a
+    jr nz, .pg
+    ld a, 80
+.pg dec a
+    add b
+    ld l, a
+    ld [hl], 0
+    xor a
+    ld [rRAMB], a
+    pop af
+    pop hl
+ENDC
     push hl
     ld l, a
     ld h, 0
@@ -1161,7 +1348,7 @@ LoadSlot:
     dec a
     ldh [hT2], a
     jr nz, .pc
-    jr .pl
+    jp .pl
 .pdone
     xor a
     ld [rROMB1], a

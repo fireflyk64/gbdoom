@@ -280,7 +280,13 @@ def main():
     import things as _th
     seen = ED.masks(_th.placed(wad, lv))           # each place's stream begins with which things it sees
     inc.append(f'DEF TH_MASKW EQU {len(seen[0])}')
-    where = [put(seen[i] + d) for i, d in enumerate(ED.packed)]
+    TILES = os.environ.get('TILES', '1') != '0'    # the wall-end columns' cells stored ready-made (bigger, faster)
+    tcols = ED.tile_columns() if TILES else None
+    inc.append(f'DEF E_TILES EQU {1 if TILES else 0}')
+    if TILES:
+        assert edata.BLK == 256, 'ready-made cells need one set of palettes for the level'
+        print(f'ready-made cells for wall-end columns: {sum(map(len, tcols)) / len(tcols):.0f} bytes a place')
+    where = [put(seen[i] + d + (tcols[i] if TILES else b'')) for i, d in enumerate(ED.packed)]
     pat = {i: put(ED.patch_bytes(i)) for i in sorted(ED.patches)}
     nrec = (len(ED.packed) * 8 + 16383) // 16384
     first = bank + nrec
