@@ -926,6 +926,48 @@ Missiles:
     dec hl
     dec d
     jr nz, .st
+    ld de, 5                    ; its height crawls to the player's chest: a sixteenth of what is left each VBlank
+    add hl, de                  ;   (one at the least)
+    ld a, [gDx]
+    ld b, a
+.zc push bc
+    ld a, [wPlayerZ]
+    add 20
+    ld e, a
+    ld a, [wPlayerZ + 1]
+    adc 0
+    ld d, a
+    ld a, e
+    sub [hl]
+    ld e, a
+    inc hl
+    ld a, d
+    sbc [hl]
+    ld d, a
+    dec hl
+    or e
+    jr z, .zd
+    ld b, d
+    ld c, e
+    REPT 4
+    sra b
+    rr c
+    ENDR
+    ld a, b
+    or c
+    jr nz, .zs
+    inc c
+.zs ld a, [hl]
+    add c
+    ld [hl+], a
+    ld a, [hl]
+    adc b
+    ld [hl-], a
+.zd pop bc
+    dec b
+    jr nz, .zc
+    pop hl
+    push hl
     ld a, [hl+]
     ld [wNX], a
     ld e, a
