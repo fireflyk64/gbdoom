@@ -2,7 +2,7 @@
 ; The nearest few that the player's subsector can see are shown; sprite n's picture is tile 48 + 2n of bank 0.
 DEF TH_MAX      EQU 6           ; things shown at once
 DEF OBJ_TILE0   EQU 48
-DEF OBJ_UP      EQU 16          ; sprites' pictures one VBlank loads
+DEF OBJ_UP      EQU 24          ; sprites' pictures one VBlank loads
 DEF THINGS      EQU $D600       ; WRAM bank 1: the things, 16 bytes each: x, y, kind, floor, state, health, timer
 DEF T_KIND      EQU 4
 DEF T_STATE     EQU 7           ; 0 gone, 1 there, 2 an enemy asleep, 3 awake
@@ -63,6 +63,34 @@ SpritesVBlank::
     inc l
     ld [hl+], a
     ld [hl], TH_XATTR
+    ld a, [wCool]               ; the pistol: sprites 30..37, 4 by 2 at the bottom of the view; its second
+    cp FIRE_T - 4               ;   picture while it fires
+    ld b, 0
+    jr c, .w0
+    ld b, 16
+.w0 ld hl, $FE00 + 30 * 4
+    ld c, 112
+.wr ld d, 56
+.wc ld a, c
+    ld [hl+], a
+    ld a, d
+    ld [hl+], a
+    ld a, b
+    ld [hl+], a
+    ld a, $0F
+    ld [hl+], a
+    inc b
+    inc b
+    ld a, d
+    add 8
+    ld d, a
+    cp 56 + 32
+    jr nz, .wc
+    ld a, c
+    add 16
+    ld c, a
+    cp 112 + 32
+    jr nz, .wr
     ld a, [wOamReady]
     or a
     jr z, .adj
@@ -94,7 +122,7 @@ SpritesVBlank::
     ld [wOamReady], a
     call .buf
     ld de, $FE00
-    ld c, 38
+    ld c, 30
 .fc ld a, [hl+]
     ld [de], a
     inc e
@@ -585,7 +613,7 @@ Things::
     ld b, a
     ld a, [tObjN]
     add b
-    cp 39                       ; (the last two sprites are the sight's)
+    cp 31                       ; (the last ten sprites are the weapon's and the sight's)
     jp nc, .rest
     ld a, [wShownN]             ; for the weapon: what is shown, nearest first: which, where across, how big
     ld e, a
@@ -705,7 +733,7 @@ Things::
     LDHL16 tOam
     ld a, [tObjN]
     ld b, a
-    ld a, 38
+    ld a, 30
     sub b
     jr z, .tail
     ld b, a

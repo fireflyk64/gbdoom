@@ -15,10 +15,19 @@ KINDS = {3004: ('POSSA1', 'zombieman'), 9: ('SPOSA1', 'shotgun guy'), 3001: ('TR
          2007: ('CLIPA0', 'clip'), 2008: ('SHELA0', 'shells'), 2046: ('BROKA0', 'box of rockets'),
          2048: ('AMMOA0', 'box of bullets'), 2049: ('SBOXA0', 'box of shells'), 2028: ('COLUA0', 'lamp'),
          48: ('ELECA0', 'tech column'), 35: ('CBRAA0', 'candelabra'),
-         -1: ('POSSL0', 'dead zombieman'), -2: ('SPOSL0', 'dead shotgun guy'), -3: ('TROOM0', 'dead imp')}
+         -1: ('POSSL0', 'dead zombieman'), -2: ('SPOSL0', 'dead shotgun guy'), -3: ('TROOM0', 'dead imp'),
+         -11: ('POSSB1', 'zombieman, second step'), -12: ('POSSF1', 'zombieman firing'), -13: ('POSSJ0', 'zombieman falling'),
+         -21: ('SPOSB1', 'shotgun guy, second step'), -22: ('SPOSF1', 'shotgun guy firing'), -23: ('SPOSJ0', 'shotgun guy falling'),
+         -31: ('TROOB1', 'imp, second step'), -32: ('TROOF1', 'imp attacking'), -33: ('TROOK0', 'imp falling')}
+# pictures of one creature share its palette
+OF = {-1: 3004, -11: 3004, -12: 3004, -13: 3004, -2: 9, -21: 9, -22: 9, -23: 9, -3: 3001, -31: 3001, -32: 3001, -33: 3001}
 # what a kind is to the rules: (class: 0 nothing, 1 picked up, 2 enemy; which of the player's numbers it adds to
-# (0 health, 1 armor, 2 bullets, 3 shells), how much, up to what; an enemy's health; what its body is)
-RULES = {3004: (2, 0, 0, 0, 20, -1), 9: (2, 0, 0, 0, 30, -2), 3001: (2, 0, 0, 0, 60, -3),
+# (0 health, 1 armor, 2 bullets, 3 shells), how much, up to what; an enemy's health; the kind it becomes when it
+# dies (class 3: after a moment); an enemy's other step; its firing picture)
+RULES = {3004: (2, 0, 0, 0, 20, -13, -11, -12), -11: (2, 0, 0, 0, 20, -13, 3004, -12), -12: (2, 0, 0, 0, 20, -13, 3004, -12),
+         9: (2, 0, 0, 0, 30, -23, -21, -22), -21: (2, 0, 0, 0, 30, -23, 9, -22), -22: (2, 0, 0, 0, 30, -23, 9, -22),
+         3001: (2, 0, 0, 0, 60, -33, -31, -32), -31: (2, 0, 0, 0, 60, -33, 3001, -32), -32: (2, 0, 0, 0, 60, -33, 3001, -32),
+         -13: (3, 0, 0, 0, 0, -1), -23: (3, 0, 0, 0, 0, -2), -33: (3, 0, 0, 0, 0, -3),
          2014: (1, 0, 1, 200), 2015: (1, 1, 1, 200), 2011: (1, 0, 10, 100), 2012: (1, 0, 25, 100),
          2018: (1, 1, 100, 100), 2019: (1, 1, 200, 200), 2007: (1, 2, 10, 200), 2048: (1, 2, 50, 200),
          2008: (1, 3, 4, 50), 2049: (1, 3, 20, 50), 2001: (1, 3, 8, 50), 2002: (1, 2, 20, 200)}
@@ -26,7 +35,7 @@ RULES = {3004: (2, 0, 0, 0, 20, -1), 9: (2, 0, 0, 0, 30, -2), 3001: (2, 0, 0, 0,
 SCALES = [1 / 8, 1 / 6, 1 / 4, 1 / 3, 1 / 2, 3 / 4, 1]
 MAXW = 32                                # no wider than four sprites (ten fit on a line), no taller than four
 MAXH = 64
-NPAL = 8                                 # sprite palettes: the kinds share them
+NPAL = 7                                 # sprite palettes the kinds share (the eighth is the weapon's)
 
 
 def patch(wad, name):
@@ -83,8 +92,8 @@ def build(wad):
         except Exception:
             continue
     # eight palettes between them: the kinds whose three colours are most alike share one
-    groups = [[t] for t in pics]
-    cens = [np.sort(three(pics[t][0]), axis=0) for t in pics]
+    groups = [[t] for t in pics if t not in OF]
+    cens = [np.sort(three(pics[t][0]), axis=0) for t in pics if t not in OF]
     while len(groups) > NPAL:
         best = None
         for i in range(len(groups)):
@@ -97,7 +106,7 @@ def build(wad):
         groups[j] += groups[i]; del groups[i]; del cens[i]
     out = {}
     for p, (g, cen) in enumerate(zip(groups, cens)):
-        for t in g:
+        for t in g + [v for v in pics if OF.get(v) in g]:
             img, lo, to = pics[t]
             out[t] = (KINDS[t][1], cen, [sized(img, lo, to, s, cen) for s in SCALES], p)
     return {t: out[t] for t in KINDS if t in out}
@@ -198,9 +207,24 @@ def data(wad, lv, lab):
         doors += struct.pack('<hhHh', (x1 + x2) // 2, (y1 + y2) // 2, s, min(near) - 4)
     rules = bytearray()
     for t in kinds:
-        r = RULES.get(t, (0,)) + (0,) * 6
-        rules += bytes([r[0], r[1], r[2], r[3], r[4], kinds.index(r[5]) if r[5] else 0, 0, 0])
-    return dict(cross=bytes(xt), xattr=best[1], doors=bytes(doors), rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
+        r = RULES.get(t, (0,)) + (0,) * 8
+        rules += bytes([r[0], r[1], r[2], r[3], r[4]] + [kinds.index(v) if v else 0 for v in r[5:8]])
+    # the pistol, at rest and firing: half size, in a 32x32 box at the middle of the view's bottom, 4x2 sprites
+    wp = [patch(wad, n)[0] for n in ('PISGA0', 'PISGB0')]
+    wcen = three(wp[0])
+    weapon = bytearray()
+    for img in wp:
+        sc = min(0.5, 31.5 / img.shape[1], 31.5 / img.shape[0])
+        idx = sized(img, 0, 0, sc, wcen)[0][:32, :32]
+        g = np.zeros((32, 32), dtype=np.uint8)
+        h, w_ = idx.shape
+        g[32 - h:, (32 - w_) // 2:(32 - w_) // 2 + w_] = idx
+        weapon += cut((g, 0, 0))[4]
+    opal += struct.pack('<H', 0)
+    for c in wcen:
+        r, g_, b = (int(v) >> 3 for v in c)
+        opal += struct.pack('<H', r | g_ << 5 | b << 10)
+    return dict(weapon=bytes(weapon), cross=bytes(xt), xattr=best[1], doors=bytes(doors), rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
                 opal=bytes(opal), thr=thr, lku=round(256 * math.log2(kk * 16)))
 
 

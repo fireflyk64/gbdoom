@@ -27,6 +27,7 @@ gIdx: db
 gRec: dw
 gVis: dw
 gKind: ds 8
+gSightUsed: db
 gDx: dw
 gDy: dw
 
@@ -55,6 +56,16 @@ InitGame::
     ld a, OBJ_TILE0 + 78
     ld [hl+], a
     ld [hl], TH_XATTR
+    ld a, TH_BK_FR              ; the pistol's two pictures: VRAM bank 1's sprite tiles
+    ROMBANK
+    ld a, 1
+    ldh [rVBK], a
+    ld hl, WeaponTiles
+    ld de, $8000
+    ld bc, 512
+    call Copy
+    xor a
+    ldh [rVBK], a
     ld hl, SightTiles
     ld de, $8000 + (OBJ_TILE0 + 76) * 16
     ld b, 64
@@ -187,6 +198,7 @@ Game::
     ld [gVis + 1], a
     xor a
     ld [gIdx], a
+    ld [gSightUsed], a
     ld hl, THINGS
 .thing
     ld a, l
@@ -210,7 +222,7 @@ Game::
     ld de, ThKinds
     add hl, de
     ld de, gKind
-    ld b, 6
+    ld b, 8
 .ck ld a, [hl+]
     ld [de], a
     inc de
@@ -219,6 +231,17 @@ Game::
     ld a, [gKind]
     or a
     jp z, .next
+    cp 3
+    jr nz, .live
+    LDHL16 gRec                 ; falling: now it lies there
+    ld de, T_KIND
+    add hl, de
+    ld a, [gKind + 5]
+    ld [hl], a
+    ld a, 1
+    ld [wThDirty], a
+    jp .next
+.live
     ; where it is from the player
     LDHL16 gRec
     ldh a, [hPX]
@@ -322,6 +345,16 @@ Game::
     add WAKE_R
     cp 2 * WAKE_R
     jp nc, .next
+    ld a, [gSightUsed]          ; and with a clear line to the player (one such look a turn: it is dear)
+    or a
+    jp nz, .next
+    inc a
+    ld [gSightUsed], a
+    call .tsight
+    jp c, .next
+    LDHL16 gRec
+    ld de, T_STATE
+    add hl, de
     ld [hl], 3
     jp .next
 .awake
@@ -358,6 +391,13 @@ Game::
     ld a, 1
     ld [wThDirty], a
 .stay
+    LDHL16 gRec                 ; its other step
+    ld de, T_KIND
+    add hl, de
+    ld a, [gKind + 6]
+    ld [hl], a
+    ld a, 1
+    ld [wThDirty], a
     pop bc
     ld a, c                     ; in sight and within 768: one look in twenty it shoots, and hits half the time:
     or a                        ;   3 to 10 off the player
@@ -376,6 +416,13 @@ Game::
     call Rnd
     rrca
     jp c, .next
+    call .tsight
+    jp c, .next
+    LDHL16 gRec                 ; its firing picture
+    ld de, T_KIND
+    add hl, de
+    ld a, [gKind + 7]
+    ld [hl], a
     call Rnd
     and 7
     add 3
@@ -416,6 +463,16 @@ Game::
     ret
 .dead                           ; the player is dead: the level again
     jp Start
+.tsight                         ; carry: no clear line between the thing and the player
+    LDHL16 gRec
+    ld de, gTx
+    ld b, 4
+.ts ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .ts
+    jp Sight
 .abs
     bit 7, h
     ret z
@@ -499,6 +556,19 @@ Shoot:
     ld a, [hl]
     cp 2
     jr c, .no
+    push hl                     ; a wall between: the shot is spent on it
+    ld de, -T_STATE
+    add hl, de
+    ld de, gTx
+    ld b, 4
+.tx ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .tx
+    call Sight
+    pop hl
+    jr c, .spent
     ld [hl], 3
     inc hl
     push hl
@@ -541,10 +611,14 @@ Shoot:
     pop hl
     pop bc
     ret
+.spent
+    pop hl
+    pop bc
+    ret
 .no pop hl
     pop bc
     dec b
-    jr nz, .s
+    jp nz, .s
     ret
 ShootTol:                       ; by the size shown: how far from the middle of the view still hits
     db 3, 4, 5, 7, 10, 15, 20

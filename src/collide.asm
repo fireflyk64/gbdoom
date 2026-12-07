@@ -67,6 +67,7 @@ TryMove::
     ld [wBoxT], a
     ld a, h
     ld [wBoxT + 1], a
+.boxed                          ; (Sight comes in here, its ray's box set)
     ld a, [wBkBmap]
     ROMBANK
     ld hl, $4000                ; the grid: origin x, y, columns, rows, shift
@@ -120,7 +121,7 @@ TryMove::
     push hl
     ld h, d
     ld l, e
-    call CheckLine
+    call LineCheck
     pop hl
     ret c
     jr .line
@@ -381,4 +382,197 @@ CheckLine:
     call CrossSign              ; (x - x1) dy - (y - y1) dx
     ld a, 0
     rla
+    ret
+
+; ---------------------------------------------------------------- lines of sight
+SECTION "sightvars", WRAM0
+wSightMode:: db                 ; not 0: the blocks' lines are tried against a ray, not the box
+gRay:: ds 8                     ; from x, y; dx, dy
+gTx:: dw                        ; to
+gTy:: dw
+gS: ds 4
+gE: ds 4
+
+SECTION "sight", ROM0
+LineCheck:
+    ld a, [wSightMode]
+    or a
+    jp z, CheckLine
+; carry: line hl stops the ray: a wall, or a doorway that is shut, with the ray's ends either side of it
+; and its own ends either side of the ray
+SightLine:
+    ld a, h
+    srl a
+    srl a
+    ld b, a
+    ld a, [wBkLine]
+    call Ptr16
+    ld de, wLine
+    ld b, 13
+.c  ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .c
+    ld a, [wBkBmap]
+    ROMBANK
+    LDW_DE gRay
+    LDW_HL gRay + 2
+    call CheckLine.side
+    push af
+    LDW_DE gTx
+    LDW_HL gTy
+    call CheckLine.side
+    ld b, a
+    pop af
+    cp b
+    jp z, .no
+    ld a, [wLine + 8]
+    rra
+    jr c, .wall
+    LDW_HL wLine + 9
+    call .shut
+    jr c, .wall
+    LDW_HL wLine + 11
+    call .shut
+    jr nc, .no
+.wall
+    ld hl, wLine
+    ld de, gS
+    ld b, 4
+.s  ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .s
+    ld a, [gS]
+    add [hl]
+    ld [gE], a
+    inc hl
+    ld a, [gS + 1]
+    adc [hl]
+    ld [gE + 1], a
+    inc hl
+    ld a, [gS + 2]
+    add [hl]
+    ld [gE + 2], a
+    inc hl
+    ld a, [gS + 3]
+    adc [hl]
+    ld [gE + 3], a
+    ld hl, gRay
+    ld de, wLine
+    ld b, 8
+.r  ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .r
+    LDW_DE gS
+    LDW_HL gS + 2
+    call CheckLine.side
+    push af
+    LDW_DE gE
+    LDW_HL gE + 2
+    call CheckLine.side
+    ld b, a
+    pop af
+    cp b
+    jr z, .no
+    scf
+    ret
+.no or a
+    ret
+.shut                           ; hl = a sector: carry if its ceiling is at or under its floor
+    call SectorPtr
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]
+    ld a, 1
+    ldh [rSVBK], a
+    ld a, e
+    sub c
+    ld a, d
+    sbc b
+    bit 7, a
+    jr nz, .open
+    scf
+    ret
+.open
+    or a
+    ret
+
+; carry: there is no clear line from the player to (gTx, gTy)
+Sight::
+    ld hl, gRay
+    ldh a, [hPX]
+    ld [hl+], a
+    ld e, a
+    ldh a, [hPX + 1]
+    ld [hl+], a
+    ld d, a
+    ldh a, [hPY]
+    ld [hl+], a
+    ldh a, [hPY + 1]
+    ld [hl+], a
+    ld a, [gTx]
+    sub e
+    ld [hl+], a
+    ld a, [gTx + 1]
+    sbc d
+    ld [hl+], a
+    ldh a, [hPY]
+    ld e, a
+    ldh a, [hPY + 1]
+    ld d, a
+    ld a, [gTy]
+    sub e
+    ld [hl+], a
+    ld a, [gTy + 1]
+    sbc d
+    ld [hl], a
+    ; the ray's box
+    LDW_HL gRay
+    LDW_DE gTx
+    call CmpS
+    jr c, .x
+    push hl
+    ld h, d
+    ld l, e
+    pop de
+.x  ld a, l
+    ld [wBoxL], a
+    ld a, h
+    ld [wBoxL + 1], a
+    ld a, e
+    ld [wBoxR], a
+    ld a, d
+    ld [wBoxR + 1], a
+    LDW_HL gRay + 2
+    LDW_DE gTy
+    call CmpS
+    jr c, .y
+    push hl
+    ld h, d
+    ld l, e
+    pop de
+.y  ld a, l
+    ld [wBoxB], a
+    ld a, h
+    ld [wBoxB + 1], a
+    ld a, e
+    ld [wBoxT], a
+    ld a, d
+    ld [wBoxT + 1], a
+    ld a, 1
+    ld [wSightMode], a
+    call TryMove.boxed
+    push af
+    xor a
+    ld [wSightMode], a
+    pop af
     ret

@@ -241,8 +241,8 @@ def main():
     inc += [f'DEF TH_BK EQU {bank}', f'DEF TH_N EQU {T["n"]}', f'DEF TH_VIS EQU {0x4000 + len(T["things"])}', f'DEF TH_VISW EQU {T["vw"]}',
             f'DEF TH_LKU EQU {T["lku"]}']
     bank += 1
-    w('th_frames.bin', T['frames'])
-    asm.append(f'SECTION "th_frames", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_frames.bin"')
+    w('th_frames.bin', T['frames']); w('th_weapon.bin', T['weapon'])
+    asm.append(f'SECTION "th_frames", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_frames.bin"\nWeaponTiles::\n    INCBIN "build/th_weapon.bin"')
     inc.append(f'DEF TH_BK_FR EQU {bank}')
     bank += 1
     inc.append(f'DEF TH_BK_TILES EQU {bank}')
