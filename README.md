@@ -93,6 +93,12 @@ each of the 80 cell boundaries, the surfaces down the column and the rows where 
 little from place to place: about 157 bytes a place at the finest level, 11 MB for the level every 8 units and
 3.7 MB every 16, by entropy estimate, exact, before anything lossy.
 
+`tools/edgepack.py` is a byte format for such a place (each on its own, in blocks of 16 columns, with where
+a wall's end falls in a cell column): 422 bytes a place, 6.7 MB for E1M1 every 16 units, 4.2 MB every 20,
+2.9 MB every 24. `tools/edgeview.py` turns a place's edges into the view's cells with the tiles the ROM has:
+4.5% of pixels unlike the exact four-colour picture of the same place over 150 views (the hybrid: 5.5%).
+`tools/panoedgewalk.py` makes a video of a walk from stored places. No ROM draws from these yet.
+
 ## Thanks
 
 The emulator in `web/` is [binjgb](https://github.com/binji/binjgb) (see `web/BINJGB-LICENSE`).

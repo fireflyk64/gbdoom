@@ -16,7 +16,12 @@ def columns(img):
     out = []
     for c in range(0, 320, 4):
         col = img[:, c]
-        cut = np.nonzero(col[1:] != col[:-1])[0] + 1
+        cut = list(np.nonzero(col[1:] != col[:-1])[0] + 1)
+        while len(cut) > 14:                                # (a column's record holds 14: the thinnest run goes)
+            ends = [0] + cut + [128]
+            i = min(range(1, len(ends) - 1), key=lambda k: ends[k + 1] - ends[k] if k < len(ends) - 2 else ends[k] - ends[k - 1])
+            del cut[i - 1]
+        cut = [c2 for k, c2 in enumerate(cut) if col[c2] != col[cut[k - 1] if k else 0]] if len(cut) != len(set(cut)) else cut
         out.append((tuple(int(col[i]) for i in [0] + list(cut)), tuple(int(v) for v in cut)))
     return out
 
