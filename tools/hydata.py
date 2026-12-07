@@ -90,7 +90,7 @@ class Data:
                     q = self.lab.place(p, G) if bx < self.nbx else None
                     self.block.append(0xFFFF if q is None else self.index[q])
             pickle.dump((self.far, self.block), open(path, 'wb'))
-        self.scripts = script.build(lv, P, half=math.radians(54 + 6 + 22.5), reach=R + 16)
+        self.scripts = script.build(lv, P, half=math.radians(54 + 6 + 11.25), reach=R + 16, ndir=16)
 
     def _far(self, q):
         img, _ = self.lab.stored(q, tmin=max(R - 0.75 * G, 1.0))
@@ -107,7 +107,7 @@ class Data:
         return cl, [[hybrid.fill_of(c) for c in row] for row in cl]
 
     def script_segs(self, x, y, direction):
-        """the segs the ROM draws, in its order: the subsector's script for that eighth of a turn"""
+        """the segs the ROM draws, in its order: the subsector's script for that sixteenth of a turn"""
         R_ = self.lab.P.R
         sc = self.scripts[R_.subsector_at(x, y)][direction]
 

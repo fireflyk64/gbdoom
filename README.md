@@ -48,7 +48,7 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
 
 - E1M1: 40 of 40 test views identical to the reference.
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A new picture after a step takes
-  4.8 VBlanks on average over the test views and 9.3 at worst (the renderer before this: 12.7 and 19);
+  4.5 VBlanks on average over the test views and 8.7 at worst (the renderer before this: 12.7 and 19);
   walking through E1M1 shows 12 to 20 pictures a second. The aim is 30.
 - The far panoramas of E1M1 are 908 places, about 1 MB; the ROM is 2 MB.
 - Not tried on hardware.

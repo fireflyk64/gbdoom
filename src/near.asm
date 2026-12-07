@@ -75,6 +75,7 @@ nZi: db
 nJ: db
 nBase: db
 nM: db
+nValid: db
 nDone: ds 32                    ; per map column: all its cells are closed
 nStLo: db
 nStHi: db
@@ -185,10 +186,9 @@ RenderHybrid::
     jr nz, .cs
     ; the draw script for this subsector and this eighth of a turn (tools/script.py)
     ldh a, [hAngle + 1]
-    add $10
+    add $08
     swap a
-    rrca
-    and 7
+    and 15
     ld c, a
     ld hl, wSsec
     ld a, [hl+]
@@ -197,8 +197,9 @@ RenderHybrid::
     add hl, hl
     add hl, hl
     add hl, hl
+    add hl, hl
     ld b, 0
-    add hl, bc                  ; subsector * 8 + direction: a 4-byte entry each
+    add hl, bc                  ; subsector * 16 + direction: a 4-byte entry each
     ld a, h
     swap a
     and $0F
@@ -1307,8 +1308,29 @@ NearSeg:                        ; hl = seg
     srl a
     srl a
     ld [nK1], a
-    call Rows
+    xor a
+    ld [nValid], a              ; nYr is not yet the rows at this column's left
 .col
+    ld a, [nC0]                 ; a column all closed: nothing to work out for it
+    ld hl, nK
+    add [hl]
+    and 31
+    add LOW(nDone)
+    ld l, a
+    ld a, HIGH(nDone)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    or a
+    jr z, .need
+    xor a
+    ld [nValid], a
+    call PhiStep
+    jp .skip
+.need
+    ld a, [nValid]
+    or a
+    call z, Rows
     ld hl, nYr
     ld de, nYl
     REPT 4
@@ -1316,19 +1338,10 @@ NearSeg:                        ; hl = seg
     ld [de], a
     inc de
     ENDR
-    LDHL16 nPhi
-    ld bc, 16
-    add hl, bc
-    ld a, h
-    cp 5
-    jr c, .p3
-    sub 5
-    ld h, a
-.p3 ld a, l
-    ld [nPhi], a
-    ld a, h
-    ld [nPhi + 1], a
+    call PhiStep
     call Rows
+    ld a, 1
+    ld [nValid], a
     ld a, [nK]
     add a
     add a
@@ -1388,6 +1401,21 @@ NearSeg:                        ; hl = seg
     ret z
     inc [hl]
     jp .col
+
+PhiStep:                        ; on to the next cell boundary's angle
+    LDHL16 nPhi
+    ld bc, 16
+    add hl, bc
+    ld a, h
+    cp 5
+    jr c, .p3
+    sub 5
+    ld h, a
+.p3 ld a, l
+    ld [nPhi], a
+    ld a, h
+    ld [nPhi + 1], a
+    ret
 
 AddZone:                        ; a = what is there
     ld hl, nNZ

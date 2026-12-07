@@ -37,7 +37,7 @@ def main():
         place = D.place_of(x, y, place)
         c0 = ((h + 1188) >> 3) % 160
         angle = -(102 * h + (h >> 1)) & 0xFFFF
-        direction = (((angle >> 8) + 16) >> 5) & 7
+        direction = (((angle >> 8) + 8) >> 4) & 15
         cols = D.hy.render(x, y, c0, hydata.W, D.far_of(place), D.lab.eye((x, y)), segs=D.script_segs(x, y, direction))
         ram = open(f'{OUT}/v{i}.map', 'rb').read()
         wrong = []

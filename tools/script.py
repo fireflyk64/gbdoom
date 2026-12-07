@@ -16,7 +16,7 @@ MARGIN = math.radians(8)
 HALF = math.radians(45 + 22.5)
 
 
-def build(lv, P, half=HALF, reach=None):
+def build(lv, P, half=HALF, reach=None, ndir=8):
     """-> per subsector, 8 scripts (bytes).  half: half the view's width plus half a direction's;
     reach: leave out the segs further than this from all of the subsector"""
     polys = pvsmod.subsector_polys(lv)
@@ -44,16 +44,16 @@ def build(lv, P, half=HALF, reach=None):
                 a1 = math.atan2(A[i][1] - py, A[i][0] - px); a2 = math.atan2(B[i][1] - py, B[i][0] - px)
                 d = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi          # the arc from a1, the short way
                 near = min(math.hypot(A[i][0] - px, A[i][1] - py), math.hypot(B[i][0] - px, B[i][1] - py)) < 4
-                for o in range(8):
+                for o in range(ndir):
                     if m >> o & 1:
                         continue
-                    c = o * math.pi / 4
+                    c = o * 2 * math.pi / ndir
                     lo = (a1 - c + math.pi) % (2 * math.pi) - math.pi      # the arc's start relative to the direction
                     lo, hi = (lo, lo + d) if d >= 0 else (lo + d, lo)
                     if near or (lo <= half + MARGIN and hi >= -half - MARGIN) or (lo - 2 * math.pi <= half + MARGIN and hi - 2 * math.pi >= -half - MARGIN) \
                             or (lo + 2 * math.pi <= half + MARGIN and hi + 2 * math.pi >= -half - MARGIN):
                         m |= 1 << o
-                if m == 255:
+                if m == (1 << ndir) - 1:
                     break
             dirs[i] = m
 
@@ -69,7 +69,7 @@ def build(lv, P, half=HALF, reach=None):
             return None
 
         scripts = []
-        for o in range(8):
+        for o in range(ndir):
             def emit(n):
                 if n & 0x8000:
                     c, f = lv.ssectors[n & 0x7FFF]
