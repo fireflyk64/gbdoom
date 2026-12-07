@@ -135,13 +135,20 @@ def cut(sz):
     return W8, H16, max(0, min(255, lo)), max(0, min(255, to + pad)), bytes(data)
 
 
+def placed(wad, lv):
+    """where the level's things of the kinds we have are: [(x, y, thing type)], as the ROM numbers them"""
+    return [(x, y, t) for x, y, ang, t, fl in wad.level(lv.name).things
+            if t in KINDS and fl & 2 and wad.lump(KINDS[t][0]) is not None]          # (as at the middle skill)
+
+
 def data(wad, lv, lab):
     """the ROM's: things (x, y, kind, floor), which of them each subsector can see, the kinds' frames, palettes"""
     import math
     K = build(wad)
     kinds = list(K)
     raw = wad.level(lv.name).things
-    things = [(x, y, kinds.index(t)) for x, y, ang, t, fl in raw if t in K and fl & 2]          # (as at the middle skill)
+    things = [(x, y, kinds.index(t)) for x, y, t in placed(wad, lv) if t in K]
+    assert len(things) == len(placed(wad, lv))
     assert len(things) <= 256
     recs = bytearray()
     for x, y, k in things:

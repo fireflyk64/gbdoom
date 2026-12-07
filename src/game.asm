@@ -252,6 +252,25 @@ Game::
     ld a, [hl]                  ; (most things are furniture: nothing to do)
     or a
     jp z, .next
+    push hl                     ; ... and what is out of sight and not an enemy awake has nothing to do either
+    LDHL16 gRec
+    ld de, T_STATE
+    add hl, de
+    ld a, [hl]
+    inc hl
+    inc hl
+    inc hl
+    ld e, [hl]
+    pop hl
+    cp 3
+    jr z, .act
+    ld a, e
+    or a
+    jr nz, .act
+    ld a, [hl]
+    cp 3                        ; (a body falling still falls)
+    jp nz, .next
+.act
     ld de, gKind
     ld b, 8
 .ck ld a, [hl+]
@@ -298,7 +317,13 @@ Game::
     ld a, [gKind]
     dec a
     jr nz, .enemy
-    ; ---- a pickup: near enough, and wanted
+    ; ---- a pickup: in sight (as it must be to be touched), near enough, and wanted
+    LDHL16 gRec
+    ld de, T_SEEN
+    add hl, de
+    ld a, [hl]
+    or a
+    jp z, .next
     LDHL16 gDx
     call .abs
     ld a, h
@@ -711,6 +736,12 @@ SeeOne:
     pop hl
     or a
     jp z, .nx
+    cp 3                        ; (a thing that has not moved is seen as the place has it stored, unless a door
+    jr z, .look                 ;   is open: edges.asm's SeenFromPlace)
+    ld a, [wDoorMask]
+    or a
+    jp z, .nx
+.look
     push hl
     ld de, gTx
     ld b, 4
@@ -1351,6 +1382,8 @@ DoorFlag:
     dec c
     jr nz, .sh
     ld c, a
+    ld a, $FF                   ; (the things' seen flags are to be taken again)
+    ld [eSeenFor + 1], a
     ld hl, wDoorMask
     ld a, b
     or a

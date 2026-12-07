@@ -17,6 +17,17 @@ BlockCoord:
     ret
 .pos
     ld a, [wBmShift]
+    cp 7
+    jr nz, .any
+    ld a, l                     ; blocks of 128: the usual
+    rlca
+    ld a, h
+    adc a
+    jr c, .max
+    cp c
+    ret c
+    jr .max
+.any
     ld b, a
 .s  srl h
     rr l

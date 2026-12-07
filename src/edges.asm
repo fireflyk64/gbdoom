@@ -44,6 +44,9 @@ eBi: db                         ;   the block of the grid he is in: its palettes
 eBj: db
 eLastSt: ds 9                   ; ... as they were when the window was last made
 eSlot: ds 6                     ; the two buffers: the place in each (2), its doors open
+eSeenFor:: dw                    ; the place the things' seen flags were last taken from
+eMask0: ds 16                   ; per buffer: which things its place sees
+eMask1: ds 16
 eSa: db                         ; the buffers A and B are in
 eSb: db
 uBase: db                       ; unpacking: the buffer's high byte, the doors whose patches go on
@@ -521,6 +524,9 @@ Places:
     inc de
     dec b
     jr nz, .cmp
+    push bc
+    call SeenFromPlace
+    pop bc
     ld a, c
     or a
     ret z
@@ -605,6 +611,70 @@ Block:
     inc de
     dec b
     jr nz, .cp
+    ret
+
+; the things that have not moved are seen or not as the nearest place has it stored: no looking for them.
+; (Not while a door is open: the places were made with the doors shut.  Then, and for enemies awake, the rules
+; look for themselves: game.asm's SeeOne.)
+SeenFromPlace:
+    ld a, [wDoorMask]
+    or a
+    ret nz
+    ld hl, wPlace
+    ld de, eSeenFor
+    ld a, [de]
+    cp [hl]
+    jr nz, .new
+    inc hl
+    inc de
+    ld a, [de]
+    cp [hl]
+    ret z
+.new
+    ld hl, wPlace
+    ld de, eSeenFor
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ld a, [hl]
+    ld [de], a
+    ld de, eMask0
+    ld a, [eSa]
+    or a
+    jr z, .m
+    ld de, eMask1
+.m  ld hl, THINGS + T_STATE
+    ld b, TH_N
+    ld c, 1                     ; the bit
+.t  ld a, [hl]
+    or a
+    jr z, .nx
+    cp 3
+    jr z, .nx
+    ld a, [de]
+    and c
+    jr z, .z
+    ld a, 1
+.z  push hl
+    inc hl
+    inc hl
+    inc hl
+    cp [hl]
+    jr z, .eq
+    ld [hl], a
+    ld a, 1
+    ld [wThDirty], a
+.eq pop hl
+.nx ld a, l
+    add 16
+    ld l, a
+    jr nc, .nc
+    inc h
+.nc rlc c
+    jr nc, .nb
+    inc de
+.nb dec b
+    jr nz, .t
     ret
 
 GridAt:                         ; b, c = a point of the grid -> de = the place it shows ($FFFF: none)
@@ -797,7 +867,7 @@ MixTab:                         ; how far off the grid's point (0..11) -> sixtee
 EdgesInit::
     ld a, $FF
     ld hl, wPlace
-    ld b, 9 + 9 + 6
+    ld b, 9 + 9 + 6 + 2
 .i  ld [hl+], a
     dec b
     jr nz, .i
@@ -845,6 +915,17 @@ LoadSlot:
     ld [rROMB0], a
     ld a, c
     ld [rROMB1], a
+    ld hl, eMask0               ; its stream begins with which things it sees (a bit each)
+    ld a, [uBase]
+    cp HIGH(BUF0)
+    jr z, .m0
+    ld hl, eMask1
+.m0 ld b, TH_MASKW
+.mk ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .mk
     ld a, [uBase]
     ld h, a
     ld l, 0

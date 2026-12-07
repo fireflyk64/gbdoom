@@ -28,7 +28,7 @@ def door_sectors(lv):
 
 
 class Data:
-    def __init__(self, lv, lab, cache='build'):
+    def __init__(self, lv, lab, things=(), cache='build'):
         self.lv = lv; self.lab = lab
         self.places = sorted(lab.grid(G))
         self.index = {q: i for i, q in enumerate(self.places)}
@@ -88,6 +88,25 @@ class Data:
                     if n:
                         self.patches.setdefault(i, []).append((d + 1, bytes([n]) + bytes(out)))
             pickle.dump(self.patches, open(path, 'wb'))
+
+    def masks(self, things, cache='build'):
+        """per place, a bit for each of the level's things: there is a clear line from the place to it (the ROM
+        shows a thing that has not moved by this, with no looking of its own)"""
+        import math
+        h = hashlib.sha1(pickle.dumps((self.places, list(things), [sorted(s.items()) for s in self.lv.sectors], 1))).hexdigest()[:16]
+        path = os.path.join(cache, f'eseen_{h}.pickle')
+        if os.path.exists(path):
+            return pickle.load(open(path, 'rb'))
+        w = (len(things) + 7) // 8
+        out = []
+        for q in self.places:
+            m = bytearray(w)
+            for i, (x, y, _) in enumerate(things):
+                if abs(x - q[0]) < 1024 and abs(y - q[1]) < 1024 and self.lab.sees(q, (x, y)):
+                    m[i >> 3] |= 1 << (i & 7)
+            out.append(bytes(m))
+        pickle.dump(out, open(path, 'wb'))
+        return out
 
     def patch_bytes(self, i):
         return b''.join(bytes([d]) + struct.pack('<H', len(p)) + p for d, p in self.patches[i]) + b'\0'

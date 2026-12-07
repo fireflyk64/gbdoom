@@ -212,6 +212,9 @@ wNYf:: db
 wStepX:: ds 3                   ; one step, 16.8
 wStepY:: ds 3
 wSteps:: db
+wMoveTicks:: db                 ; VBlanks since the player was last moved; the odd one left over
+wMoveOdd:: db
+wVbl:: db                       ; counts VBlanks
 wSlide:: ds 2
 wSlideLine:: ds 4
 wBoxL:: dw
@@ -715,6 +718,10 @@ ENDC
     ldh [rLCDC], a
     ld hl, wGameTicks
     inc [hl]
+    ld hl, wMoveTicks
+    inc [hl]
+    ld hl, wVbl
+    inc [hl]
     ld a, $10                   ; the buttons, then the pad; turning is the scroll register alone
     ldh [rP1], a
     ldh a, [rP1]
@@ -1074,27 +1081,34 @@ Main:
 
 ; the pad: turn, walk
 Move:
-    ld a, [wFrameTicks]
-    or a
-    jr nz, .t1
-    inc a
-.t1 cp 16
+    di                          ; the VBlanks gone by since the last time (with the odd one kept from then)
+    ld a, [wMoveTicks]
+    ld b, a
+    xor a
+    ld [wMoveTicks], a
+    ei
+    ld a, b
+    cp 17
     jr c, .t2
     ld a, 16
-.t2 ld b, a                     ; VBlanks the last frame took
+.t2 ld b, a
     ldh a, [hJoy]
     ld c, a
-    ; turning: 2 units of 512/65536 of a turn per VBlank
-    ld a, b
-    add a
-    ld d, a
     ld a, c                     ; (turning is the interrupt's: 60 times a second)
     and $0C
-    ret z
-    ; walking: 5 units per VBlank, in steps of 10
+    jr nz, .walk
+    ld [wMoveOdd], a
+    ret
+.walk
+    ; walking: 5 units per VBlank, in steps of 10: a step for every two VBlanks
+    ld a, [wMoveOdd]
+    add b
+    ld b, a
+    and 1
+    ld [wMoveOdd], a
     ld a, b
-    inc a
     srl a
+    ret z
     ld [wSteps], a
     ld de, 10
     bit 2, c                    ; up

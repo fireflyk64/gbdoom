@@ -277,7 +277,10 @@ def main():
         at = (len(fb) - 1, 0x4000 + len(fb[-1]))
         fb[-1] += data
         return at
-    where = [put(d) for d in ED.packed]
+    import things as _th
+    seen = ED.masks(_th.placed(wad, lv))           # each place's stream begins with which things it sees
+    inc.append(f'DEF TH_MASKW EQU {len(seen[0])}')
+    where = [put(seen[i] + d) for i, d in enumerate(ED.packed)]
     pat = {i: put(ED.patch_bytes(i)) for i in sorted(ED.patches)}
     nrec = (len(ED.packed) * 8 + 16383) // 16384
     first = bank + nrec

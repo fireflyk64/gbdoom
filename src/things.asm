@@ -17,6 +17,7 @@ wSprLen:: db
 wSprDst:: dw
 tLast: ds 5                     ; where the player was and looked when the table was made
 tIdx: db
+tWhen: db
 tVis: dw
 tKind: db
 tPick: db
@@ -195,6 +196,19 @@ Things::
     dec a
     ld [tLast + 4], a
 .same
+    ld a, [wHead]               ; turning brings things in at once; walking, the table is made again every third
+    and $F8                     ;   VBlank at the most
+    ld hl, tLast + 4
+    cp [hl]
+    jr nz, .now
+    ld a, [wVbl]
+    ld hl, tWhen
+    sub [hl]
+    cp 3
+    ret c
+.now
+    ld a, [wVbl]
+    ld [tWhen], a
     ld hl, tLast
     ld d, 0
     ldh a, [hPX]
