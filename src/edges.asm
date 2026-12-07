@@ -17,6 +17,18 @@ DEF ExpTab      EQU $5200
 DEF AtanTab     EQU $6A00
 DEF EdgeTab     EQU $7400
 
+MACRO LDHL16H
+    ldh a, [\1]
+    ld l, a
+    ldh a, [\1 + 1]
+    ld h, a
+ENDM
+MACRO LDDE16H
+    ldh a, [\1]
+    ld e, a
+    ldh a, [\1 + 1]
+    ld d, a
+ENDM
 MACRO LDHL16
     ld a, [\1]
     ld l, a
@@ -36,6 +48,19 @@ MACRO LDBC16
     ld b, a
 ENDM
 
+SECTION "ehram", HRAM          ; the column code's busiest
+eL: dw
+eR: dw
+eY0: db
+eCy: db
+eMap: dw
+tJs: dw
+tEnd: db
+tLim: db
+eBand: db
+eB0: db
+eB1: db
+tStart: db
 SECTION "evars", WRAM0
 wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
 wPlace:: dw                     ; A: the place nearest the player; the doors it sees that are open (a bit each);
@@ -82,8 +107,6 @@ nLastC0: db
 nDelta: db
 eK: db
 eM: db
-eL: dw                          ; the two boundaries' records
-eR: dw
 eNL: db
 eNR: db
 eSplit: db
@@ -91,19 +114,9 @@ eP: db                          ; surfaces they share from the top, from the bot
 eQ: db
 eTopN: db                       ; joined edges above the band, and one past the last below it
 eEnd: db
-eBand: db                       ; the boundaries differ: the rows where, from, to before
-eB0: db
-eB1: db
-eY0: db
-eCy: db
 eJT: db                         ; the first edge of the top list not yet wholly above the row; of the bottom list
 eJB: db
-eMap: dw
 eDom: dw
-tJs: dw
-tEnd: db
-tStart: db
-tLim: db
 tTile: db
 tFlags: db
 tZa: db
@@ -111,6 +124,8 @@ tZb: db
 tMin: db
 tMax: db
 tT: db
+tRep: db
+tReg: db                        ; the row loop is in a list (tJs, tEnd, tLim hold)
 tFlagLo: db
 tRecBase: db
 tYl: db
@@ -357,9 +372,9 @@ IF E_TILES
 ENDC
     call .rec
     ld a, l
-    ld [eL], a
+    ldh [eL], a
     ld a, h
-    ld [eL + 1], a
+    ldh [eL + 1], a
     ld a, b
     inc a
     cp 80
@@ -367,9 +382,9 @@ ENDC
     xor a
 .r1 call .rec
     ld a, l
-    ld [eR], a
+    ldh [eR], a
     ld a, h
-    ld [eR + 1], a
+    ldh [eR + 1], a
     ld a, [nC0]
     ld hl, eK
     add [hl]
@@ -1762,8 +1777,8 @@ ChildBlock:
 ; Most cell columns have the same surfaces down both boundaries, and no two of their edges in one cell: those
 ; are done here, straight from the two records.  The rest: CellColumn, which does every case
 ColumnAny:
-    LDHL16 eL
-    LDDE16 eR
+    LDHL16H eL
+    LDDE16H eR
     ld a, [de]
     cp [hl]
     jp nz, CellColumn
@@ -1843,13 +1858,13 @@ ColumnAny:
     jr nz, .pr
 .walk
     xor a
-    ld [eY0], a
-    ld [eCy], a
+    ldh [eY0], a
+    ldh [eCy], a
     ld [eJT], a
     ld a, [eM]
-    ld [eMap], a
+    ldh [eMap], a
     ld a, HIGH(wMapT)
-    ld [eMap + 1], a
+    ldh [eMap + 1], a
 .edge
     ld a, [eJT]
     ld c, a
@@ -1865,7 +1880,7 @@ ColumnAny:
     jr c, .f1
     ld a, 16
 .f1 ld b, a
-    ld a, [eCy]
+    ldh a, [eCy]
     ld d, a
     ld a, b
     sub d
@@ -1874,19 +1889,19 @@ ColumnAny:
     ld b, a
     call .surf
     call FillRows
-    ld a, [eCy]
+    ldh a, [eCy]
     cp 16
     ret z
 .cr ld a, [eJT]                 ; the rows it crosses: its tile in each
     ld c, a
-    LDHL16 eL
+    LDHL16H eL
     ld a, l
     add 18
     add c
     ld l, a
     ld a, [hl]
     ld [tYl], a
-    LDHL16 eR
+    LDHL16H eR
     ld a, l
     add 18
     add c
@@ -1899,7 +1914,7 @@ ColumnAny:
     ld a, LOW(eLast)
     or c
     ld l, a
-    ld a, [eCy]
+    ldh a, [eCy]
     cp [hl]
     jr nc, .nx
     cp 16
@@ -1933,15 +1948,15 @@ ColumnAny:
     inc [hl]
 .a1 ld hl, eCy
     inc [hl]
-    ld a, [eY0]
+    ldh a, [eY0]
     add 8
-    ld [eY0], a
+    ldh [eY0], a
     jr .rw
 .nx ld hl, eJT
     inc [hl]
     jp .edge
 .under                          ; under the last edge: the last surface
-    ld a, [eCy]
+    ldh a, [eCy]
     ld b, a
     ld a, 16
     sub b
@@ -1950,7 +1965,7 @@ ColumnAny:
     call .surf
     jp FillRows
 .surf                           ; -> a = L's surface eJT (hl at it)
-    LDHL16 eL
+    LDHL16H eL
     ld a, [eJT]
     add 2
     add l
@@ -1983,10 +1998,10 @@ ColumnAny:
     ret
 
 CellColumn:
-    LDHL16 eL
+    LDHL16H eL
     ld a, [hl]
     ld [eNL], a
-    LDHL16 eR
+    LDHL16H eR
     ld a, [hl+]
     ld [eNR], a
     ld a, [hl]
@@ -1999,12 +2014,12 @@ CellColumn:
     jr nc, .m1
     ld b, a
 .m1 inc b
-    LDHL16 eL
+    LDHL16H eL
     inc l
     inc l
     ld d, h
     ld e, l
-    LDHL16 eR
+    LDHL16H eR
     inc l
     inc l
     ld c, 0
@@ -2027,7 +2042,7 @@ CellColumn:
     cp c
     jr nz, .diff
     xor a                       ; the same down both: every edge joined
-    ld [eBand], a
+    ldh [eBand], a
     ld [eQ], a
     ld a, b
     ld [eTopN], a
@@ -2035,7 +2050,7 @@ CellColumn:
     jr .lists
 .diff
     ld a, 1
-    ld [eBand], a
+    ldh [eBand], a
     ld a, [eNL]                 ; ... and from the bottom, of those left
     ld b, a
     ld a, [eNR]
@@ -2049,13 +2064,13 @@ CellColumn:
     ld c, 0
     or a
     jr z, .se
-    LDHL16 eL
+    LDHL16H eL
     ld a, [eNL]
     add 2
     add l
     ld e, a
     ld d, h
-    LDHL16 eR
+    LDHL16H eR
     ld a, [eNR]
     add 2
     add l
@@ -2116,7 +2131,7 @@ CellColumn:
     dec b
     jr nz, .bl
 .band
-    ld a, [eBand]
+    ldh a, [eBand]
     or a
     jp z, .rows
     ld a, [eEnd]                ; the rows of the edges that are not joined: the band runs from the first to the last
@@ -2125,10 +2140,10 @@ CellColumn:
     ld c, a
     ld b, [hl]
     xor a
-    ld [eB0], a
+    ldh [eB0], a
     ld [tMax], a
     ld a, 128
-    ld [eB1], a
+    ldh [eB1], a
     ld a, 255
     ld [tMin], a
     ld a, [eNL]
@@ -2140,14 +2155,14 @@ CellColumn:
     ld a, b
     cp d
     jr nc, .nl
-    LDHL16 eL
+    LDHL16H eL
     ld a, l
     add 18
     add b
     ld l, a
     ld a, [hl]
     ld [tMin], a
-    LDHL16 eL
+    LDHL16H eL
     ld a, l
     add 17
     add d
@@ -2157,7 +2172,7 @@ CellColumn:
 .nl ld a, b
     cp e
     jr nc, .nr
-    LDHL16 eR
+    LDHL16H eR
     ld a, l
     add 18
     add b
@@ -2167,7 +2182,7 @@ CellColumn:
     cp [hl]
     jr nc, .x1
     ld [hl], a
-.x1 LDHL16 eR
+.x1 LDHL16H eR
     ld a, l
     add 17
     add e
@@ -2184,36 +2199,37 @@ CellColumn:
     or a
     jr z, .q1
     ld a, [tMin]
-    ld [eB0], a
+    ldh [eB0], a
 .q1 ld a, [eQ]
     or a
     jr z, .rows
     ld a, [tMax]
-    ld [eB1], a
+    ldh [eB1], a
 .rows
     xor a
-    ld [eY0], a
-    ld [eCy], a
+    ldh [eY0], a
+    ldh [eCy], a
     ld [eJT], a
+    ld [tReg], a
     ld a, [eTopN]
     ld [eJB], a
     ld a, [eM]
-    ld [eMap], a
+    ldh [eMap], a
     ld a, HIGH(wMapT)
-    ld [eMap + 1], a
+    ldh [eMap + 1], a
 .row
-    ld a, [eBand]
+    ldh a, [eBand]
     or a
     jr z, .top
-    ld a, [eY0]
+    ldh a, [eY0]
     add 8
     ld b, a
-    ld a, [eB0]
+    ldh a, [eB0]
     cp b
     jr nc, .top
-    ld a, [eY0]
+    ldh a, [eY0]
     ld b, a
-    ld a, [eB1]
+    ldh a, [eB1]
     cp b
     jr z, .bot
     jr c, .bot
@@ -2221,63 +2237,63 @@ CellColumn:
     jp .nextrow
 .top
     xor a
-    ld [tStart], a
+    ldh [tStart], a
     ld a, 16                    ; the rows this list has to itself: down to the band, if there is one
-    ld [tLim], a
-    ld a, [eBand]
+    ldh [tLim], a
+    ldh a, [eBand]
     or a
     jr z, .t1
-    ld a, [eB0]
+    ldh a, [eB0]
     rrca
     rrca
     rrca
     and $1F
-    ld [tLim], a
+    ldh [tLim], a
 .t1 ld hl, eJT
     ld a, [eTopN]
     jr .slope
 .bot
     ld a, [eTopN]
-    ld [tStart], a
+    ldh [tStart], a
     ld a, 16
-    ld [tLim], a
+    ldh [tLim], a
     ld hl, eJB
     ld a, [eEnd]
 .slope
-    ld [tEnd], a
+    ldh [tEnd], a
     ld a, l
-    ld [tJs], a
+    ldh [tJs], a
     ld a, h
-    ld [tJs + 1], a
+    ldh [tJs + 1], a
+    ld a, 1
+    ld [tReg], a
 .sl ld c, [hl]                  ; rows wholly between edges are filled in a run; a row an edge crosses, alone
-    ld a, [tEnd]
+    ldh a, [tEnd]
     cp c
     jr z, .under
     ld h, HIGH(eFirst)
     ld a, LOW(eFirst)
     or c
     ld l, a
-    ld a, [eCy]
+    ldh a, [eCy]
     cp [hl]
     jr c, .over
     set 4, l
     cp [hl]
     jr c, .one
-    LDHL16 tJs                  ; the edge is wholly above: the next
+    LDHL16H tJs                  ; the edge is wholly above: the next
     inc [hl]
     jr .sl
 .one
-    LDHL16 tJs
-    ld a, [tEnd]
-    call SlopeCell
+    call SlopeCell.cross
     jr .nextrow
 .over                           ; above edge c: its upper surface, down to where it first crosses (or the list's end)
     ld b, [hl]
-    ld a, [tLim]
+    ldh a, [tLim]
     cp b
     jr nc, .o2
     ld b, a
-.o2 ld a, [eCy]
+.o2 ldh a, [eCy]
     ld d, a
     ld a, b
     sub d
@@ -2289,12 +2305,12 @@ CellColumn:
     ld a, [hl]
     jr .run
 .under                          ; under every edge of the list: the last one's lower surface, or what L has
-    ld a, [eCy]
+    ldh a, [eCy]
     ld d, a
-    ld a, [tLim]
+    ldh a, [tLim]
     sub d
     ld b, a
-    ld a, [tStart]
+    ldh a, [tStart]
     cp c
     jr z, .un
     dec c
@@ -2305,18 +2321,29 @@ CellColumn:
     ld a, [hl]
     jr .run
 .un push bc
-    ld a, [eY0]
+    ldh a, [eY0]
     add 4
     ld c, a
-    LDHL16 eL
+    LDHL16H eL
     call At
     pop bc
 .run
     call FillRows
-    ld a, [eCy]
+    ldh a, [eCy]
     cp 16
-    jp nz, .row
+    jp nz, .again
     ret
+.again                          ; the next row is the same list's, short of its end: straight on
+    ld a, [tReg]
+    or a
+    jp z, .row
+    ldh a, [tLim]
+    ld b, a
+    ldh a, [eCy]
+    cp b
+    jp nc, .row
+    LDHL16H tJs
+    jp .sl
 .nextrow
     ld hl, eMap
     ld a, [hl]
@@ -2326,80 +2353,72 @@ CellColumn:
     inc [hl]
 .nc ld hl, eCy
     inc [hl]
-    ld a, [eY0]
+    ldh a, [eY0]
     add 8
-    ld [eY0], a
+    ldh [eY0], a
     cp 128
-    jp nz, .row
+    jp nz, .again
     ret
 .edge                           ; joined edge c of the list: L's row d and surfaces d, d + 1; R's row e
-    LDHL16 eL
-    ld a, l
+    ldh a, [eL]
     add 18
     add d
     ld l, a
-    ld a, [hl]
-    push af
+    ldh a, [eL + 1]
+    ld h, a
+    ld b, [hl]
     ld a, l
     sub 16
     ld l, a
     ld a, [hl+]
-    ld [tZa], a
+    ld d, a
     ld a, [hl]
-    ld [tZb], a
-    LDHL16 eR
-    ld a, l
+    ldh [hT0], a
+    ldh a, [eR]
     add 18
     add e
     ld l, a
-    ld a, [hl]
-    push af
+    ldh a, [eR + 1]
+    ld h, a
+    ld e, [hl]
     ld h, HIGH(eYl)
     ld a, LOW(eYl)
     or c
     ld l, a
-    pop af
+    ld [hl], b
     set 4, l
-    ld [hl], a
+    ld [hl], e
     res 4, l
-    pop af
-    ld [hl], a
-    ld b, a                     ; the cell rows it crosses: from, to before (so most rows need no table)
+    set 5, l
+    ld [hl], d
     set 4, l
-    ld a, [hl]
-    res 4, l
-    cp b
-    jr nc, .o1
-    ld d, a
-    ld a, b
-    ld b, d
-.o1 add 7
+    ldh a, [hT0]
+    ld [hl], a
+    ld a, b                     ; the cell rows it crosses: from, to before (so most rows need no table)
+    cp e
+    jr c, .o1
+    ld b, e
+    ld e, a
+.o1 ld a, e
+    add 7
     rrca
     rrca
     rrca
     and $1F
-    ld d, a
+    ld e, a
     ld a, b
     rrca
     rrca
     rrca
     and $1F
     ld b, a
-    push hl
     ld h, HIGH(eFirst)
     ld a, LOW(eFirst)
     or c
     ld l, a
     ld [hl], b
     set 4, l
-    ld [hl], d
-    pop hl
-    set 5, l
-    ld a, [tZa]
-    ld [hl], a
-    set 4, l
-    ld a, [tZb]
-    ld [hl], a
+    ld [hl], e
     ret
 
 ; joined edge c against the cell row at eY0: d = its tile, a = e = its bank and flips, bit 0: what is above it
@@ -2409,12 +2428,27 @@ ELook:
     ld a, LOW(eYl)
     or c
     ld l, a
-    ld a, [hl]
-    call .ix
-    ld d, a
+    ldh a, [eY0]
+    ld e, a
+    ld a, [hl]                  ; a row -> where in the table: row - eY0 + 8, 0..24
+    add 8
+    sub e
+    jr nc, .p1
+    xor a
+.p1 cp 25
+    jr c, .q1
+    ld a, 24
+.q1 ld d, a
     set 4, l
     ld a, [hl]
-    call .ix
+    add 8
+    sub e
+    jr nc, .p2
+    xor a
+.p2 cp 25
+    jr c, .q2
+    ld a, 24
+.q2
     add a
     ld e, a
     ld a, d
@@ -2435,7 +2469,7 @@ ELook:
     ret
 .ix add 8                       ; a row -> where in the table: row - eY0 + 8, 0..24
     ld b, a
-    ld a, [eY0]
+    ldh a, [eY0]
     cp b
     jr nc, .z0
     cpl
@@ -2454,7 +2488,7 @@ FillRows:
     call FillOf
     pop bc
     ld c, d
-    LDHL16 eMap
+    LDHL16H eMap
     ld d, b
 .f  ld [hl], c
     inc h
@@ -2470,20 +2504,20 @@ FillRows:
 .n  dec b
     jr nz, .f
     ld a, l
-    ld [eMap], a
+    ldh [eMap], a
     ld a, h
-    ld [eMap + 1], a
-    ld a, [eCy]
+    ldh [eMap + 1], a
+    ldh a, [eCy]
     add d
-    ld [eCy], a
+    ldh [eCy], a
     ld a, d
     add a
     add a
     add a
     ld b, a
-    ld a, [eY0]
+    ldh a, [eY0]
     add b
-    ld [eY0], a
+    ldh [eY0], a
     ret
 
 ; hl = a boundary's record, c = a row -> a = the surface it has there
@@ -2509,6 +2543,34 @@ At:
     ld a, [de]
     ret
 
+; ... and e = the row that surface ends at (128: the column's end)
+AtN:
+    ld b, [hl]
+    inc l
+    inc l
+    ld d, h
+    ld e, l
+    ld a, l
+    add 16
+    ld l, a
+    inc b
+.l  dec b
+    jr z, .last
+    ld a, c
+    cp [hl]
+    jr c, .done
+    inc l
+    inc e
+    jr .l
+.done
+    ld a, [de]
+    ld e, [hl]
+    ret
+.last
+    ld a, [de]
+    ld e, 128
+    ret
+
 ; a = a surface -> a = its colour among the block's 16; h = the tables' page.  Uses l
 Local:
     rrca
@@ -2521,12 +2583,21 @@ Local:
     ret
 
 EmitEdge:                       ; d = tile, e = flags, b = the surface above, c = below
+    ld h, HIGH(cLocal)
     ld a, b
-    call Local
-    ld b, a
+    rrca
+    rrca
+    and $1F
+    or LOW(cLocal)
+    ld l, a
+    ld b, [hl]
     ld a, c
-    call Local
-    ld c, a
+    rrca
+    rrca
+    and $1F
+    or LOW(cLocal)
+    ld l, a
+    ld c, [hl]
     bit 0, e
     jr z, .ab
     ld a, b
@@ -2541,7 +2612,7 @@ EmitEdge:                       ; d = tile, e = flags, b = the surface above, c 
     and $F8
     or [hl]
     ld e, a
-    LDHL16 eMap
+    LDHL16H eMap
     ld [hl], d
     inc h
     inc h
@@ -2572,7 +2643,7 @@ FillOf:
 
 EmitFill:                       ; a = the surface
     call FillOf
-    LDHL16 eMap
+    LDHL16H eMap
     ld [hl], d
     inc h
     inc h
@@ -2581,27 +2652,28 @@ EmitFill:                       ; a = the surface
 
 ; a cell where the two boundaries agree: the joined edges of the list from [hl] to before a
 SlopeCell:
-    ld [tEnd], a
+    ldh [tEnd], a
     ld a, l
-    ld [tJs], a
+    ldh [tJs], a
     ld a, h
-    ld [tJs + 1], a
+    ldh [tJs + 1], a
 .adv
-    LDHL16 tJs
+    LDHL16H tJs
     ld c, [hl]
-    ld a, [tEnd]
+    ldh a, [tEnd]
     cp c
     jp z, .past
     ld h, HIGH(eFirst)
     ld a, LOW(eFirst)
     or c
     ld l, a
-    ld a, [eCy]
+    ldh a, [eCy]
     cp [hl]
     jr c, .above
     set 4, l
     cp [hl]
     jr nc, .below
+.cross                          ; (edge c is known to cross the row; tJs, tEnd set)
     call ELook
     cp $FE
     jr z, .below
@@ -2622,14 +2694,14 @@ SlopeCell:
     ld [tZb], a
 .more                           ; and the edges under it that cross the cell too: the last one's lower surface
     inc c
-    ld a, [tEnd]
+    ldh a, [tEnd]
     cp c
     jr z, .emit
     ld h, HIGH(eFirst)
     ld a, LOW(eFirst)
     or c
     ld l, a
-    ld a, [eCy]
+    ldh a, [eCy]
     cp [hl]
     jr c, .emit
     set 4, l
@@ -2658,7 +2730,7 @@ SlopeCell:
     ld c, a
     jp EmitEdge
 .below
-    LDHL16 tJs
+    LDHL16H tJs
     inc [hl]
     jp .adv
 .above                          ; all above edge c: the surface over it
@@ -2669,7 +2741,7 @@ SlopeCell:
     ld a, [hl]
     jp EmitFill
 .past                           ; under every edge of the list: the surface under the last; no list: what L has
-    ld a, [tStart]
+    ldh a, [tStart]
     cp c
     jr z, .none
     dec c
@@ -2680,10 +2752,10 @@ SlopeCell:
     ld a, [hl]
     jp EmitFill
 .none
-    ld a, [eY0]
+    ldh a, [eY0]
     add 4
     ld c, a
-    LDHL16 eL
+    LDHL16H eL
     call At
     jp EmitFill
 
@@ -2692,9 +2764,9 @@ BandCell:
     ld a, [eSplit]              ; the greater part: L's if the wall's end is in the right half
     cp 2
     jr nc, .dl
-    LDHL16 eR
+    LDHL16H eR
     jr .dd
-.dl LDHL16 eL
+.dl LDHL16H eL
 .dd ld a, l
     ld [eDom], a
     ld a, h
@@ -2704,7 +2776,7 @@ BandCell:
     add 18
     ld l, a
     ld c, 0
-    ld a, [eY0]
+    ldh a, [eY0]
     ld d, a
 .f  ld a, b                     ; its first row under the cell's top
     cp c
@@ -2770,20 +2842,89 @@ BandCell:
     ld b, a
     jp EmitEdge
 .nocut                          ; no edge: what each boundary has at the cell's middle, an upright line between
-    ld a, [eY0]
+    ldh a, [eY0]
     add 4
     ld c, a
-    LDHL16 eL
-    call At
+    LDHL16H eL
+    call AtN
     ld [tZa], a
-    ld a, [eY0]
+    ld a, e
+    ld [tRep], a
+    ldh a, [eY0]
     add 4
     ld c, a
-    LDHL16 eR
-    call At
+    LDHL16H eR
+    call AtN
     ld c, a
+    ld hl, tRep                 ; the cells under it are the same while neither boundary's surface ends, in the band:
+    ld a, [hl]                  ;   how many (written after this one, below)
+    cp e
+    jr c, .r1
+    ld a, e
+.r1 ld b, a
+    ldh a, [eB1]
+    cp b
+    jr c, .r2
+    ld a, b
+.r2 ld b, a
+    ldh a, [eY0]
+    add 8
+    ld e, a
+    ld a, b
+    sub e
+    jr nc, .r3
+    xor a
+.r3 rrca
+    rrca
+    rrca
+    and $1F
+    ld [hl], a
     ld a, [tZa]
     ld b, a
+    call .cell
+    ld a, [tRep]
+    or a
+    ret z
+    ld b, a
+    LDHL16H eMap
+    ld d, [hl]
+    inc h
+    inc h
+    ld e, [hl]
+    dec h
+    dec h
+.rl ld a, l
+    add 32
+    ld l, a
+    jr nc, .r4
+    inc h
+.r4 ld [hl], d
+    inc h
+    inc h
+    ld [hl], e
+    dec h
+    dec h
+    dec b
+    jr nz, .rl
+    ld a, l
+    ldh [eMap], a
+    ld a, h
+    ldh [eMap + 1], a
+    ld a, [tRep]
+    ld b, a
+    ldh a, [eCy]
+    add b
+    ldh [eCy], a
+    ld a, b
+    add a
+    add a
+    add a
+    ld b, a
+    ldh a, [eY0]
+    add b
+    ldh [eY0], a
+    ret
+.cell
     ld a, [eSplit]
     or a
     jr nz, .s1
@@ -2832,7 +2973,7 @@ BandCell:
     add b
     add VLINE_TILE - 1
     ld e, a
-    LDHL16 eMap
+    LDHL16H eMap
     ld [hl], e
     inc h
     inc h
