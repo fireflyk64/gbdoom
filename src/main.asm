@@ -127,6 +127,7 @@ hMp:: dw                        ; the hybrid renderer's column: the map's tile c
 hRow:: db                       ;   the row (+ 8), the zone, where the edge's rows end
 hZ:: db
 hLim:: db
+hBot:: db
 
 SECTION "stack", WRAM0[$C000]
 wStack:: ds 256

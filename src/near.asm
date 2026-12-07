@@ -75,6 +75,7 @@ nZi: db
 nJ: db
 nBase: db
 nM: db
+nOpen: db                       ; columns of the window not yet closed
 nValid: db
 nDone: ds 32                    ; per map column: all its cells are closed
 nStLo: db
@@ -84,6 +85,10 @@ nAttr: db
 nZa: db
 nZb: db
 nKnown: db
+
+SECTION "nbounds", WRAM0, ALIGN[6]
+nTopB: ds 32                    ; per map column: its first row still open,
+nBotB: ds 32                    ;   one past its last
 
 SECTION "near", ROM0
 RenderHybrid::
@@ -176,6 +181,19 @@ RenderHybrid::
 .cn ld [hl+], a
     dec b
     jr nz, .cn
+    ld hl, nTopB
+    ld b, 32
+.ct ld [hl+], a
+    dec b
+    jr nz, .ct
+    ld a, 16
+    ld b, 32
+.cb ld [hl+], a
+    dec b
+    jr nz, .cb
+    ld a, NWIN
+    ld [nOpen], a
+    xor a
     ld hl, STATE
     ld b, 64
 .cs
@@ -234,6 +252,9 @@ RenderHybrid::
     ld a, h
     ldh [hBspSP + 1], a
 .next
+    ld a, [nOpen]               ; every column closed: the walls behind cannot show
+    or a
+    jp z, .done
     ld hl, wScrPtr
     ld a, [hl+]
     ld h, [hl]
@@ -1735,22 +1756,6 @@ ColumnFast:
     ld h, a
     ld [nStHi], a
     push hl
-    ld b, 16
-.sc ld a, [hl+]
-    cp ST_CLOSED
-    jr nz, .live
-    dec b
-    jr nz, .sc
-    pop hl
-    ld a, [nM]
-    add LOW(nDone)
-    ld l, a
-    ld a, HIGH(nDone)
-    adc 0
-    ld h, a
-    ld [hl], 1
-    ret
-.live
     call Ranges
     ld a, [nNE]
     dec a
@@ -1766,11 +1771,35 @@ ColumnFast:
     dec b
     jr nz, .dj
 .ok pop hl
+    ld a, [nM]                  ; the rows of the column still open: from its first to before its last
+    or LOW(nTopB)
+    ld e, a
+    ld d, HIGH(nTopB)
+    ld a, [de]
+    ld b, a
+    set 5, e
+    ld a, [de]
+    add 8
+    ldh [hBot], a
+    ld a, l
+    or b
+    ld l, a
+    ld a, b
+    rrca
+    rrca
+    rrca
+    ld c, a
+    and $E0
+    ld e, a
     ld a, [nM]
+    or e
     ldh [hMp], a
-    ld a, HIGH(wMapT)
+    ld a, c
+    and 1
+    add HIGH(wMapT)
     ldh [hMp + 1], a
-    ld a, 8
+    ld a, b
+    add 8
     ldh [hRow], a
     xor a
     ldh [hZ], a
@@ -1779,8 +1808,7 @@ ColumnFast:
     ld c, a
     ld a, [nNE]
     cp c
-    ld a, 24
-    jr z, .lim
+    jr z, .zb
     ld a, c
     add LOW(nFirst)
     ld e, a
@@ -1788,9 +1816,13 @@ ColumnFast:
     adc 0
     ld d, a
     ld a, [de]
-    cp 24
+    ld e, a
+    ldh a, [hBot]
+    cp e
     jr c, .lim
-    ld a, 24
+    ld a, e
+    jr .lim
+.zb ldh a, [hBot]
 .lim
     ld e, a
     ldh a, [hRow]
@@ -1977,10 +2009,12 @@ ColumnFast:
     ld c, a
     ld a, [nNE]
     cp c
-    ret z
+    jp z, .exit
+    ldh a, [hBot]
+    ld e, a
     ldh a, [hRow]
-    cp 24
-    ret nc
+    cp e
+    jp nc, .exit
     ld a, c
     add LOW(nEnd)
     ld e, a
@@ -1988,9 +2022,11 @@ ColumnFast:
     adc 0
     ld d, a
     ld a, [de]
-    cp 24
+    ld e, a
+    ldh a, [hBot]
+    cp e
     jr c, .e0
-    ld a, 24
+    ld a, e
 .e0 ldh [hLim], a
 .er ldh a, [hRow]
     ld b, a
@@ -2119,6 +2155,57 @@ ColumnFast:
     inc a
     ldh [hZ], a
     jp .zone
+.exit                           ; draw the column's open rows in from both ends; none left: the column is done
+    ld a, [nM]
+    or LOW(nTopB)
+    ld e, a
+    ld d, HIGH(nTopB)
+    ld a, [de]
+    ld b, a
+    set 5, e
+    ld a, [de]
+    ld c, a
+    ld a, [nStHi]
+    ld h, a
+.t1 ld a, b
+    cp c
+    jr z, .shut
+    ld a, [nStLo]
+    or b
+    ld l, a
+    ld a, [hl]
+    cp ST_CLOSED
+    jr nz, .t2
+    inc b
+    jr .t1
+.t2 ld a, c
+    dec a
+    ld l, a
+    ld a, [nStLo]
+    or l
+    ld l, a
+    ld a, [hl]
+    cp ST_CLOSED
+    jr nz, .t3
+    dec c
+    jr .t2
+.t3 ld a, c
+    ld [de], a
+    res 5, e
+    ld a, b
+    ld [de], a
+    ret
+.shut
+    ld a, [nM]
+    add LOW(nDone)
+    ld l, a
+    ld a, HIGH(nDone)
+    adc 0
+    ld h, a
+    ld [hl], 1
+    ld hl, nOpen
+    dec [hl]
+    ret
 .overlap
     pop hl
     jp Column.go
