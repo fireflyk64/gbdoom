@@ -8,7 +8,7 @@ DEF BUF1        EQU $AA00       ;   surfaces (16), rows (14)
 DEF MREC        EQU $B400       ; ... and the columns the view is made from: A's, mixed with B's
 DEF CEDGE       EQU $BE00       ; the block's colours: colour 0 * 16 + colour 1 -> the palette for an edge;
 DEF CUP         EQU $BF00       ;   left * 16 + right -> palette | slots, for an upright line
-DEF NWIN        EQU 20          ; cells drawn: the 16 or 17 seen and a margin to turn into
+DEF NWIN        EQU 18          ; cells drawn: the 16 or 17 seen and a margin to turn into
 DEF LcosTab     EQU $4800
 DEF ExpTab      EQU $5200
 DEF AtanTab     EQU $6A00
@@ -118,7 +118,7 @@ RenderHybrid::
     di
     LDHL16 wHead
     ei
-    ld bc, 1204                 ; the window: from 76 pixels left of the middle, rounded down to a cell
+    ld bc, 1212                 ; the window: from 68 pixels left of the middle, rounded down to a cell
     add hl, bc
     REPT 3
     srl h
@@ -243,12 +243,7 @@ RenderHybrid::
     sub 80
 .bm ld b, a
     call BuildM
-.wp ld a, [wPresent]            ; the last map still to be copied to the screen's: it is not ours to write yet
-    cp 2
-    jr nz, .wg
-    halt
-    jr .wp
-.wg ld a, HY_BK_TAB
+    ld a, HY_BK_TAB
     ROMBANK
     ld a, [nKa]
     ld [eK], a

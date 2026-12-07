@@ -436,6 +436,16 @@ SightLine:
     jr nz, .c
     ld a, [wBkBmap]
     ROMBANK
+    ld a, [wLine + 8]           ; (most lines are open doorways: those cost nothing more)
+    rra
+    jr c, .sides
+    LDW_HL wLine + 9
+    call .shut
+    jr c, .sides
+    LDW_HL wLine + 11
+    call .shut
+    jp nc, .no
+.sides
     LDW_DE gRay
     LDW_HL gRay + 2
     call CheckLine.side
@@ -447,16 +457,6 @@ SightLine:
     pop af
     cp b
     jp z, .no
-    ld a, [wLine + 8]
-    rra
-    jr c, .wall
-    LDW_HL wLine + 9
-    call .shut
-    jr c, .wall
-    LDW_HL wLine + 11
-    call .shut
-    jr nc, .no
-.wall
     ld hl, wLine
     ld de, gS
     ld b, 4

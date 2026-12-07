@@ -194,10 +194,10 @@ Game::
     push bc
     call Missiles
     pop bc
-    ld a, [wSee]                ; a look for a clear line is dear: one every 4 VBlanks at the most
+    ld a, [wSee]                ; a look for a clear line is dear: one every 6 VBlanks at the most
     add b
     ld [wSee], a
-    cp 4
+    cp 6
     jr c, .nosee
     xor a
     ld [wSee], a
@@ -249,6 +249,9 @@ Game::
     add hl, hl
     ld de, ThKinds
     add hl, de
+    ld a, [hl]                  ; (most things are furniture: nothing to do)
+    or a
+    jp z, .next
     ld de, gKind
     ld b, 8
 .ck ld a, [hl+]

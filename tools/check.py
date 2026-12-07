@@ -34,7 +34,7 @@ def main():
     info = [json.loads(l) for l in out.stdout.splitlines() if l.startswith('{')]
     bad = 0; tot = 0; place = None; worst = 0; block = None
     for i, (x, y, h) in enumerate(vs):
-        c0 = ((h + 1204) >> 3) % 160
+        c0 = ((h + 1212) >> 3) % 160
         cols, place = D.cells_at(x, y, c0 % 80, place)
         block = D.block_of(x, y, block)
         ram = open(f'{OUT}/v{i}.map', 'rb').read()

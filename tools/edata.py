@@ -6,7 +6,7 @@ import numpy as np
 import panolab, edgepack, edgeview, colours
 from panoedge import columns
 
-G, W = 22, 20
+G, W = 22, 18
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
 REACH = 1400                    # a door further than this from a place is not looked for in it
 BLK = 256                       # colours: one set of palettes for a block of BLK x BLK points of the grid: here the

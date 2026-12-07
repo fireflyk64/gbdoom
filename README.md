@@ -55,9 +55,11 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 ## Where it stands
 
 - E1M1: 40 of 40 test views identical to the reference.
-- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window takes 2.1 VBlanks on
-  average over the test views and 3.8 at worst, mixing included (the hybrid: 3.8 and 7.3); a new place also has
-  to be unpacked (about half a VBlank). Walking, the window is remade as fast as that allows.
+- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window (18 cell columns)
+  takes 2.0 VBlanks on average over the test views and 3.7 at worst; a new place also has to be unpacked
+  (about half a VBlank). The map as drawn is copied for VBlank to send, so the next picture is begun at once.
+  Walking through E1M1 shows 7 to 16 pictures a second. `tools/playprof.cjs` says where that time goes: about
+  a fifth in drawing, more than a third in the rules (sight lines, collision, the things' turn).
 - `tools/stucktest.cjs` walks the player about at random and looks for places he cannot leave: none in 47
   tries round the level's stairs.
 - A door that is not shut shows open, by its patch over each place that sees it; it does not rise in the

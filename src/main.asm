@@ -295,7 +295,9 @@ wDL1:: ds 128
 SECTION "staging", WRAMX[$D000], BANK[1]
 wMapT:: ds 512                  ; the view's 16 rows of 32 tile numbers
 wMapA:: ds 512                  ; ... and attributes
-wDyn:: ds DYN_N * 16            ; the drawn tiles
+wUpT:: ds 512                   ; the copy of them VBlank sends to the screen
+wUpA:: ds 512
+wDyn:: ds 16                    ; (the first renderer's drawn tiles: no longer used)
 
 DEF SECT_BANK   EQU 2           ; WRAM bank 2 at $D000: the sectors, 8 bytes each
 DEF VC_BANK     EQU 3           ; WRAM banks 3..6: the vertex cache, 16 bytes a slot
@@ -877,7 +879,7 @@ ENDC
     ld b, HIGH($9C00) + 2       ; the view is the map's rows 16..31
     jr z, .mp
     ld b, HIGH($9800) + 2
-.mp ld a, HIGH(wMapT)
+.mp ld a, HIGH(wUpT)
     ldh [rHDMA1], a
     xor a
     ldh [rHDMA2], a
@@ -889,7 +891,7 @@ ENDC
     ldh [rHDMA5], a
     ld a, 1
     ldh [rVBK], a
-    ld a, HIGH(wMapA)
+    ld a, HIGH(wUpA)
     ldh [rHDMA1], a
     xor a
     ldh [rHDMA2], a
@@ -1033,14 +1035,25 @@ Main:
 .drew
     ld a, 6
     ld [wPhase], a
-.wq ld a, [wPresent]
-    or a
-    jr z, .set
+.wq ld a, [wPresent]            ; (the copy before this one still waits for its VBlank)
+    cp 2
+    jr nz, .set
     halt
     jr .wq
 .set
     xor a
     ld [wPhase], a
+    ld hl, wMapT                ; the map as drawn goes to a second copy for VBlank to send to the screen:
+    ld de, wUpT                 ;   the next picture can be drawn at once
+    ld b, 0
+.cu
+    REPT 4
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ENDR
+    dec b
+    jr nz, .cu
     ld a, [wPalWant]            ; (a new block's palettes go with this picture)
     or a
     jr z, .np

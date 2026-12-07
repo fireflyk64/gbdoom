@@ -3,7 +3,7 @@
 DEF TH_MAX      EQU 6           ; things shown at once
 DEF OBJ_TILE0   EQU 48
 DEF OBJ_UP      EQU 24          ; sprites' pictures one VBlank loads
-DEF THINGS      EQU $D600       ; WRAM bank 1: the things, 16 bytes each: x, y, kind, floor, state, health, timer
+DEF THINGS      EQU $D900       ; WRAM bank 1: the things, 16 bytes each: x, y, kind, floor, state, health, timer
 DEF T_KIND      EQU 4
 DEF T_STATE     EQU 7           ; 0 gone, 1 there, 2 an enemy asleep, 3 awake
 DEF T_HEALTH    EQU 8
