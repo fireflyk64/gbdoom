@@ -84,6 +84,15 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
 - The game: doors and lifts (near ones are already drawn from the sectors' live heights; far ones are in the
   stored panoramas), things as sprites, the status bar, the weapon, sound.
 
+## An experiment: whole panoramas, densely
+
+`tools/panozip.py` and `tools/panoedge.py` ask how small a panorama of everything at every 8 units could be
+stored (62,249 places in E1M1; a cartridge holds 8 MB), on a region of 10,387 of them. As tiles, a place
+differs from one 8 units away in about a fifth of its cells, and nothing tried gets under 24 MB. As edges (at
+each of the 80 cell boundaries, the surfaces down the column and the rows where they change) the rows move
+little from place to place: about 157 bytes a place at the finest level, 11 MB for the level every 8 units and
+3.7 MB every 16, by entropy estimate, exact, before anything lossy.
+
 ## Thanks
 
 The emulator in `web/` is [binjgb](https://github.com/binji/binjgb) (see `web/BINJGB-LICENSE`).
