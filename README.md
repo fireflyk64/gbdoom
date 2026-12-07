@@ -56,7 +56,7 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 
 - E1M1: 40 of 40 test views identical to the reference.
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window (18 cell columns)
-  takes 2.0 VBlanks on average over the test views and 3.7 at worst; a new place also has to be unpacked
+  takes 1.8 VBlanks on average over the test views and 3.7 at worst; a new place also has to be unpacked
   (about half a VBlank). The map as drawn is copied for VBlank to send, so the next picture is begun at once.
   Walking through E1M1 shows 8 to 18 pictures a second; `tools/playprof.cjs` says where the time goes while
   walking: about 30% in drawing, 9% unpacking places, 11% in the things and the rules, 30% idle (a new picture

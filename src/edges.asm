@@ -95,6 +95,9 @@ tZb: db
 tMin: db
 tMax: db
 tT: db
+tRecBase: db
+tYl: db
+tYr: db
 tRec: dw
 
 SECTION "ctab", WRAM0, ALIGN[6]
@@ -245,7 +248,18 @@ RenderHybrid::
     jr c, .bm
     sub 80
 .bm ld b, a
-    call BuildM
+    ld a, [eMix]                ; a place's own picture is made straight from its buffer; a mixed one from the
+    or a                        ;   columns BuildM mixes
+    jr nz, .mx
+    ld a, [eSa]
+    or a
+    ld a, HIGH(BUF0)
+    jr z, .rb
+    ld a, HIGH(BUF1)
+    jr .rb
+.mx call BuildM
+    ld a, HIGH(MREC)
+.rb ld [tRecBase], a
     ld a, HY_BK_TAB
     ROMBANK
     ld a, [nKa]
@@ -278,7 +292,7 @@ RenderHybrid::
     add [hl]
     and 31
     ld [eM], a
-    call CellColumn
+    call ColumnAny
     ld hl, eK
     inc [hl]
     ld a, [nKb]
@@ -293,8 +307,8 @@ RenderHybrid::
     add hl, hl
     add hl, hl
     add hl, hl
-    ld a, h
-    add HIGH(MREC)
+    ld a, [tRecBase]
+    add h
     ld h, a
     ret
 
@@ -1154,6 +1168,229 @@ LoadSlot:
     ret
 
 ; ---------------------------------------------------------------- a cell column from its two boundaries
+; Most cell columns have the same surfaces down both boundaries, and no two of their edges in one cell: those
+; are done here, straight from the two records.  The rest: CellColumn, which does every case
+ColumnAny:
+    LDHL16 eL
+    LDDE16 eR
+    ld a, [de]
+    cp [hl]
+    jp nz, CellColumn
+    ld [eNL], a
+    ld b, a                     ; the same surfaces?
+    inc b
+    inc l
+    inc l
+    inc e
+    inc e
+.sc ld a, [de]
+    cp [hl]
+    jp nz, CellColumn
+    inc l
+    inc e
+    dec b
+    jr nz, .sc
+    ld a, [eNL]
+    or a
+    jr z, .walk
+    ldh [hT1], a                ; the cell rows each edge crosses: from, to before; each from where the last ended
+    xor a
+    ldh [hT0], a
+    ld a, l
+    and $E0
+    or 18
+    ld l, a
+    ld a, e
+    and $E0
+    or 18
+    ld e, a
+    ld c, LOW(eFirst)
+.pr ld a, [de]
+    ld b, [hl]
+    cp b
+    jr nc, .o1
+    ld b, a
+    ld a, [hl]
+.o1 add 7                       ; a = the lower end, b = the upper
+    rrca
+    rrca
+    rrca
+    and $1F
+    push hl
+    ld h, HIGH(eFirst)
+    ld l, c
+    set 4, l
+    ld [hl], a
+    res 4, l
+    ld a, b
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld [hl], a
+    ld b, a
+    ldh a, [hT0]
+    ld l, a
+    ld a, b
+    cp l
+    set 4, l
+    pop hl
+    jp c, CellColumn            ; it begins in a cell the one above is still in: the long way
+    push hl
+    ld h, HIGH(eFirst)
+    ld l, c
+    set 4, l
+    ld a, [hl]
+    pop hl
+    ldh [hT0], a
+    inc l
+    inc e
+    inc c
+    ldh a, [hT1]
+    dec a
+    ldh [hT1], a
+    jr nz, .pr
+.walk
+    xor a
+    ld [eY0], a
+    ld [eCy], a
+    ld [eJT], a
+    ld a, [eM]
+    ld [eMap], a
+    ld a, HIGH(wMapT)
+    ld [eMap + 1], a
+.edge
+    ld a, [eJT]
+    ld c, a
+    ld a, [eNL]
+    cp c
+    jp z, .under
+    ld h, HIGH(eFirst)          ; the rows above it: the surface over it
+    ld a, LOW(eFirst)
+    or c
+    ld l, a
+    ld a, [hl]
+    cp 16
+    jr c, .f1
+    ld a, 16
+.f1 ld b, a
+    ld a, [eCy]
+    ld d, a
+    ld a, b
+    sub d
+    jr c, .cr
+    jr z, .cr
+    ld b, a
+    call .surf
+    call FillRows
+    ld a, [eCy]
+    cp 16
+    ret z
+.cr ld a, [eJT]                 ; the rows it crosses: its tile in each
+    ld c, a
+    LDHL16 eL
+    ld a, l
+    add 18
+    add c
+    ld l, a
+    ld a, [hl]
+    ld [tYl], a
+    LDHL16 eR
+    ld a, l
+    add 18
+    add c
+    ld l, a
+    ld a, [hl]
+    ld [tYr], a
+.rw ld a, [eJT]
+    ld c, a
+    ld h, HIGH(eLast)
+    ld a, LOW(eLast)
+    or c
+    ld l, a
+    ld a, [eCy]
+    cp [hl]
+    jr nc, .nx
+    cp 16
+    ret z
+    call .look
+    cp $FE
+    jr c, .tile
+    push af
+    call .surf                  ; all above it: the surface over it; all below: the one under
+    pop bc
+    inc b
+    jr z, .fl
+    inc l
+    ld a, [hl]
+.fl call EmitFill
+    jr .adv
+.tile
+    push de
+    call .surf
+    ld b, a
+    inc l
+    ld c, [hl]
+    pop de
+    call EmitEdge
+.adv
+    ld hl, eMap
+    ld a, [hl]
+    add 32
+    ld [hl+], a
+    jr nc, .a1
+    inc [hl]
+.a1 ld hl, eCy
+    inc [hl]
+    ld a, [eY0]
+    add 8
+    ld [eY0], a
+    jr .rw
+.nx ld hl, eJT
+    inc [hl]
+    jp .edge
+.under                          ; under the last edge: the last surface
+    ld a, [eCy]
+    ld b, a
+    ld a, 16
+    sub b
+    ret z
+    ld b, a
+    call .surf
+    jp FillRows
+.surf                           ; -> a = L's surface eJT (hl at it)
+    LDHL16 eL
+    ld a, [eJT]
+    add 2
+    add l
+    ld l, a
+    ld a, [hl]
+    ret
+.look                           ; the edge (tYl, tYr) against the cell row at eY0: as ELook
+    ld a, [tYl]
+    call ELook.ix
+    ld d, a
+    ld a, [tYr]
+    call ELook.ix
+    add a
+    ld e, a
+    ld a, d
+    rrca
+    rrca
+    and $C0
+    or e
+    ld l, a
+    ld a, d
+    srl a
+    srl a
+    add HIGH(EdgeTab)
+    ld h, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl]
+    ld e, a
+    ret
+
 CellColumn:
     LDHL16 eL
     ld a, [hl]
