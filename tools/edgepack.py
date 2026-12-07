@@ -44,6 +44,22 @@ def pack(cols, splits=None):
     return bytes(out), starts
 
 
+def block_starts(data):
+    """where each block of 16 columns begins in a place's bytes, and where the last ends"""
+    o = 0; out = []
+    for c in range(80):
+        if c % BLOCK == 0:
+            out.append(o)
+        h = data[o]; o += 1
+        if h & 0x80:
+            o += 2 * (h & 15) + 1
+        else:
+            nb = data[o:o + (h + 1) // 2]; o += (h + 1) // 2
+            o += sum(1 for v in [v for b in nb for v in (b >> 4, b & 15)][:h] if v == 8)
+    assert o == len(data)
+    return out + [o]
+
+
 def unpack(data):
     cols = []; o = 0; splits = []
     for c in range(80):

@@ -114,15 +114,16 @@ class Data:
         [column][runs, 16 rows in all: tile, then palette | bank << 3 | flips << 4 | (rows - 1) << 6 for up to 3
         rows, or ... | $C0 and the rows in a third byte] ..., $FF"""
         T = self.colour_tables()
-        h = hashlib.sha1(pickle.dumps(([bytes(p) for p in self.packed], sorted(T.items()), 2))).hexdigest()[:16]
+        h = hashlib.sha1(pickle.dumps(([bytes(p) for p in self.packed], sorted(T.items()), 3))).hexdigest()[:16]
         path = os.path.join(cache, f'etiles_{h}.pickle')
         if os.path.exists(path):
             return pickle.load(open(path, 'rb'))
         out = []
         for data in self.packed:
             cols, splits = edgepack.unpack(data)
-            b = bytearray()
+            bl = [bytearray() for _ in range(5)]              # (by block of 16 columns, as the columns are)
             for c in range(80):
+                b = bl[c // 16]
                 L, R = cols[c], cols[(c + 1) % 80]
                 if L[0] == R[0]:
                     continue
@@ -135,7 +136,7 @@ class Data:
                     t, at = cl[i]; n = j - i
                     a6 = at & 15 | (at & 0x60) >> 1
                     b += bytes([t, a6 | (n - 1) << 6]) if n <= 3 else bytes([t, a6 | 0xC0, n]); i = j
-            out.append(bytes(b) + b'\xff')
+            out.append([bytes(b) + b'\xff' for b in bl])
         pickle.dump(out, open(path, 'wb'))
         return out
 

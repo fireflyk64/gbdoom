@@ -285,8 +285,19 @@ def main():
     inc.append(f'DEF E_TILES EQU {1 if TILES else 0}')
     if TILES:
         assert edata.BLK == 256, 'ready-made cells need one set of palettes for the level'
-        print(f'ready-made cells for wall-end columns: {sum(map(len, tcols)) / len(tcols):.0f} bytes a place')
-    where = [put(seen[i] + d + (tcols[i] if TILES else b'')) for i, d in enumerate(ED.packed)]
+        print(f'ready-made cells for wall-end columns: {sum(sum(map(len, t)) for t in tcols) / len(tcols):.0f} bytes a place')
+    # a place: which things it sees; where its five blocks of 16 columns are; each block: its columns packed, then
+    # (TILES) its wall-end columns' cells.  A block is unpacked when the view first needs it
+    import edgepack
+    where = []
+    for i, d in enumerate(ED.packed):
+        st = edgepack.block_starts(d)
+        parts = [d[st[k]:st[k + 1]] + (tcols[i][k] if TILES else b'') for k in range(5)]
+        n = len(seen[i]) + 10 + sum(map(len, parts))
+        base = 0x4000 + (len(fb[-1]) if len(fb[-1]) + n <= 16384 else 0) + len(seen[i]) + 10
+        offs = [base + sum(map(len, parts[:k])) for k in range(5)]
+        where.append(put(seen[i] + struct.pack('<5H', *offs) + b''.join(parts)))
+        assert where[-1][1] + len(seen[i]) + 10 == base
     pat = {i: put(ED.patch_bytes(i)) for i in sorted(ED.patches)}
     nrec = (len(ED.packed) * 8 + 16383) // 16384
     first = bank + nrec

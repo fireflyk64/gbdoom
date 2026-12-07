@@ -58,6 +58,12 @@ eGj: db
 eOx: db
 eOy: db
 tPatch: ds 4
+eHave: ds 2                     ; per buffer: the blocks of its place that are unpacked (a bit each)
+uBuf: db
+uK: db
+uNext: db
+uWant: db
+uMiss: db
 nC0:: db                        ; the first cell drawn (0..159)
 nCx: db                         ; ... in the panorama (0..79)
 nDrew:: db
@@ -251,6 +257,7 @@ RenderHybrid::
     jr c, .bm
     sub 80
 .bm ld b, a
+    call NeedBlocks
     ld a, [eMix]                ; a place's own picture is made straight from its buffer; a mixed one from the
     or a                        ;   columns BuildM mixes
     jr nz, .mx
@@ -960,25 +967,147 @@ EdgesInit::
     ret
 
 ; de = a place, c = its doors that are open, a = the buffer: unpack it there (tools/edgepack.py), patches over
+; a buffer is given to a place (a = the buffer, de = the place, c = its doors open): which things it sees is
+; read; its columns are unpacked a block of 16 at a time when the view first needs them (NeedBlocks)
 LoadSlot:
-    ld b, a
+    ld [uBuf], a
     ld hl, eSlot
+    ld b, 0
     or a
     jr z, .s
     ld hl, eSlot + 3
+    inc b
 .s  ld a, e
     ld [hl+], a
     ld a, d
     ld [hl+], a
     ld [hl], c
-    ld a, c
-    ld [uVar], a
+    ld hl, eHave
     ld a, b
+    or a
+    jr z, .h
+    inc hl
+.h  ld [hl], 0
+    call RecOf
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    and 1
+    ld c, a
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, b                     ; (the places' banks may be past 255: the ninth bank bit)
+    ld [rROMB0], a
+    ld a, c
+    ld [rROMB1], a
+    ld de, eMask0
+    ld a, [uBuf]
+    or a
+    jr z, .m0
+    ld de, eMask1
+.m0 ld b, TH_MASKW
+.mk ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .mk
+    xor a
+    ld [rROMB1], a
+    ret
+
+; the blocks of columns the view needs of the places it is made from: b = the first column, c = how many.
+; Keeps bc
+NeedBlocks:
+    push bc
+    ld a, b
+    add c
+    dec a
+    cp 80
+    jr c, .e
+    sub 80
+.e  swap a
+    and 15
+    ld e, a                     ; the last block
+    ld a, b
+    swap a
+    and 15                      ; the first
+    ld d, 0
+.m  ld c, a
+    add LOW(BlkBit)
+    ld l, a
+    ld a, HIGH(BlkBit)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    or d
+    ld d, a
+    ld a, c
+    cp e
+    jr z, .got
+    inc a
+    cp 5
+    jr c, .m
+    xor a
+    jr .m
+.got
+    ld a, d
+    ld [uWant], a
+    ld a, [eSa]
+    call .slot
+    ld a, [eMix]
+    or a
+    jr z, .x
+    ld a, [eSb]
+    call .slot
+.x  pop bc
+    ret
+.slot
+    ld [uBuf], a
+    ld hl, eHave
+    or a
+    jr z, .s0
+    inc hl
+.s0 ld a, [hl]
+    cpl
+    ld hl, uWant
+    and [hl]
+    ret z
+    ld [uMiss], a
+    xor a
+.k  ld [uK], a
+    ld hl, uMiss
+    srl [hl]
+    call c, UnpackBlock
+    ld a, [uK]
+    inc a
+    cp 5
+    jr c, .k
+    ret
+BlkBit: db 1, 2, 4, 8, 16
+
+UnpackBlock:                    ; block uK of the place of buffer uBuf
+    ld a, [uK]
+    inc a
+    swap a
+    cp 80
+    jr c, .nx
+    xor a
+.nx ld [uNext], a               ; (the first column of the block after)
+    ld a, [uBuf]
+    ld hl, eSlot
     or a
     ld a, HIGH(BUF0)
     jr z, .b
+    ld hl, eSlot + 3
     ld a, HIGH(BUF1)
 .b  ld [uBase], a
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl]
+    ld [uVar], a
     call RecOf
     ld a, [hl+]
     ld b, a
@@ -997,25 +1126,26 @@ LoadSlot:
     inc de
     ENDR
     pop de
-    ld a, b                     ; (the places' banks may be past 255: the ninth bank bit)
+    ld a, b
     ld [rROMB0], a
     ld a, c
     ld [rROMB1], a
-    ld hl, eMask0               ; its stream begins with which things it sees (a bit each)
-    ld a, [uBase]
-    cp HIGH(BUF0)
-    jr z, .m0
-    ld hl, eMask1
-.m0 ld b, TH_MASKW
-.mk ld a, [de]
-    inc de
-    ld [hl+], a
-    dec b
-    jr nz, .mk
-    ld a, [uBase]
+    ld a, [uK]                  ; where the block is: after the things' bits
+    add a
+    add TH_MASKW
+    ld l, a
+    ld h, 0
+    add hl, de
+    ld a, [hl+]
+    ld d, [hl]
+    ld e, a
+    ld a, [uK]
+    add a
+    ld hl, uBase
+    add [hl]
     ld h, a
     ld l, 0
-    ld a, 80
+    ld a, 16
     ldh [hT2], a
 .ucol
     ld a, l
@@ -1155,18 +1285,21 @@ IF E_TILES
     ld [rRAMB], a
     ld a, [uBase]
     cp HIGH(BUF0)
-    ld hl, TFLAG0
+    ld a, LOW(TFLAG0)
     jr z, .tf
-    ld hl, TFLAG1
-.tf push hl
+    ld a, LOW(TFLAG1)
+.tf ld [tFlagLo], a
+    ld b, a
+    ld a, [uK]
+    swap a
+    add b
+    ld l, a
+    ld h, HIGH(TFLAG0)
     xor a
-    ld b, 80
+    ld b, 16
 .tz ld [hl+], a
     dec b
     jr nz, .tz
-    pop hl
-    ld a, l
-    ld [tFlagLo], a
 .te ld a, [de]
     inc de
     cp $FF
@@ -1270,7 +1403,28 @@ ENDC
 .apply
     ld a, [hl+]
     ldh [hT2], a
-.pc ld a, [hl+]                 ; a column: its record over the one unpacked
+.pc ld a, [hl+]                 ; a column: its record over the one unpacked, if it is of this block (or the
+    ld c, a                     ;   first of the next: the cell column between them is this block's)
+    swap a
+    and 15
+    ld b, a
+    ld a, [uK]
+    cp b
+    jr z, .pin
+    ld a, [uNext]
+    cp c
+    jr z, .pin
+    ld a, [hl+]
+    and 15
+    add a
+    inc a
+    add l
+    ld l, a
+    jr nc, .pn
+    inc h
+    jr .pn
+.pin
+    ld a, c
 IF E_TILES
     push hl                     ; (the ready-made cells of the cell columns either side of it no longer hold)
     push af
@@ -1347,11 +1501,26 @@ ENDC
 .pn ldh a, [hT2]
     dec a
     ldh [hT2], a
-    jr nz, .pc
+    jp nz, .pc
     jp .pl
 .pdone
     xor a
     ld [rROMB1], a
+    ld a, [uK]
+    add LOW(BlkBit)
+    ld l, a
+    ld a, HIGH(BlkBit)
+    adc 0
+    ld h, a
+    ld b, [hl]
+    ld hl, eHave
+    ld a, [uBuf]
+    or a
+    jr z, .hv
+    inc hl
+.hv ld a, [hl]
+    or b
+    ld [hl], a
     ret
 
 ; ---------------------------------------------------------------- a cell column from its two boundaries
