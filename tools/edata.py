@@ -9,7 +9,7 @@ from panoedge import columns
 G, W = 22, 18
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
 REACH = 1400                    # a door further than this from a place is not looked for in it
-HEAVY = 26                      # (0: no place is)
+HEAVY = 0                       # (0: no place is)
 BLK = 256                       # colours: one set of palettes for a block of BLK x BLK points of the grid: here the
                                 # whole level, so that a surface's colour never changes as the player walks
 SOLID_TILE, VLINE_TILE = 76, 83
@@ -251,6 +251,8 @@ class Data:
     def heavy(self, i):
         """a wall's end falls in HEAVY or more of the place's 80 cell columns: pictures between it and its
         neighbours take the ROM too long, and are not shown"""
+        if not HEAVY:
+            return False
         if not hasattr(self, '_heavy'):
             self._heavy = []
             for d in self.packed:
