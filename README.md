@@ -77,6 +77,11 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
   third buffer, a block of 16 columns at a time. While a door a place's key places see is open, the first of
   them is shown instead. Pixels unlike the true view over a walk in the Python renderer: 12.0% before, 7.1%.
   The level is 6.9 MB (422 banks). 40 of 40 views and 120 of 120 stops of random play are the reference's.
+- Ready-made cells for every place were measured and do not fit: 24.5 wall-end columns a place, 399 bytes
+  as runs, 9.7 MB in all with 1.5 MB free; 370,698 of the 594,000 columns are distinct, so a dictionary does not
+  help, and only 19% of a between-place's are a key place's cell for cell. Nor is leaving unchanged columns
+  undrawn worth much: 28% of a between-place's cell columns are just a key place's, but 8% of its wall-end ones.
+  (`LOCALS=1 node tools/playprof.cjs ...` profiles play by local label.)
 - Ready-made cells (`make TILES=1`; not built now: they are of key places only and do not fit beside the rest): the cell columns where a wall's end falls are the slow ones
   to work out, so each place stores their finished cells (tile and attributes, in runs: about 400 bytes a
   place) and its own picture copies them. `make TILES=0` leaves them out: the level is 3.7 MB, not 7.4, and

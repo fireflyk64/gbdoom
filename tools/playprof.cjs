@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
   const rom0 = [];
   for (const line of fs.readFileSync(path.join(root, 'build/gbdoom.sym'), 'utf8').split('\n')) {
     const m = /^([0-9a-f]+):([0-9a-f]+) (\S+)/i.exec(line);
-    if (m && parseInt(m[1], 16) === 0 && parseInt(m[2], 16) < 0x4000 && !m[3].includes('.')) rom0.push([parseInt(m[2], 16), m[3]]);
+    if (m && parseInt(m[1], 16) === 0 && parseInt(m[2], 16) < 0x4000 && (process.env.LOCALS || !m[3].includes('.'))) rom0.push([parseInt(m[2], 16), m[3]]);
   }
   rom0.sort((a, b) => a[0] - b[0]);
   const where = (pc) => { let lo = 0, hi = rom0.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rom0[mid][0] <= pc) lo = mid; else hi = mid - 1; } return pc >= 0x4000 ? 'banked' : rom0[lo][1]; };
