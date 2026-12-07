@@ -45,7 +45,7 @@ class Data:
         self.nbx = (max(xs) - self.gx0) // G + 2; self.nby = (max(ys) - self.gy0) // G + 2
         assert self.nbx <= GW, 'the map is too wide for the place table'
         assert all((v * RECIP) >> 16 == v // G for v in range(0, 12000))
-        h = hashlib.sha1(pickle.dumps((lv.vertexes, [sorted(s.items()) for s in lv.segs], [sorted(s.items()) for s in lv.sectors], G, 5))).hexdigest()[:16]
+        h = hashlib.sha1(pickle.dumps((lv.vertexes, [sorted(s.items()) for s in lv.segs], [sorted(s.items()) for s in lv.sectors], G, 4))).hexdigest()[:16]
         path = os.path.join(cache, f'edges_{h}.pickle')
         if os.path.exists(path):
             self.packed, self.grid, self.true_splits = pickle.load(open(path, 'rb'))
@@ -133,10 +133,9 @@ class Data:
                     out = bytearray(); n = 0
                     for c in range(80):
                         sp = edgeview.split_of(img, (c - 1) % 80, cols[c - 1], cols[c]) if cols[c - 1][0] != cols[c][0] else 0
-                        k = edgepack.pq(cols[c - 1][0], cols[c][0])   # (a column whose left neighbour changes changes too)
-                        if (cols[c], sp, k) != (old[c], osplit[c], edgepack.pq(old[c - 1][0], old[c][0])):
+                        if (cols[c], sp) != (old[c], osplit[c]):
                             seq, rows = cols[c]
-                            out += bytes([c, 0x80 | sp << 4 | len(rows)]) + bytes(seq) + bytes([k]) + bytes(rows); n += 1
+                            out += bytes([c, 0x80 | sp << 4 | len(rows)]) + bytes(seq) + bytes(rows); n += 1
                     if n:
                         self.patches.setdefault(i, []).append((d + 1, bytes([n]) + bytes(out)))
             pickle.dump(self.patches, open(path, 'wb'))
