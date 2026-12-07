@@ -1,5 +1,5 @@
 // Where the time goes, by routine: samples the program counter while the ROM draws given views.
-// usage: node tools/pcprof.cjs [-l] "x,y,heading" ...     (-l: by local label too)
+// usage: node tools/pcprof.cjs [-l] [-f] "x,y,heading" ...     (-l: by local label too)
 const fs = require('fs');
 const path = require('path');
 const BINJGB = process.env.BINJGB || path.join(__dirname, '../../binjgb/out/Wasm');
@@ -8,6 +8,7 @@ const root = path.join(__dirname, '..');
 (async () => {
   const args = process.argv.slice(2);
   const local = args[0] === '-l'; if (local) args.shift();
+  const first = args[0] === '-f'; if (first) args.shift();          // -f: the first time at each view (its place is unpacked)
   const sym = {}, rom0 = [];
   for (const line of fs.readFileSync(path.join(root, 'build/gbdoom.sym'), 'utf8').split('\n')) {
     const m = /^([0-9a-f]+):([0-9a-f]+) (\S+)/i.exec(line);
@@ -39,7 +40,7 @@ const root = path.join(__dirname, '..');
       while (rb(sym.wTest) !== 2 && n < 4e6) {
         step(STEP); n++;
         const ph = rb(sym.wPhase);
-        if (pass === 1 && ph !== 0 && ph !== 6) { const w = where(m._emulator_get_PC(e)); hist[w] = (hist[w] || 0) + 1; total++; }
+        if (pass === (first ? 0 : 1) && ph !== 0 && ph !== 6) { const w = where(m._emulator_get_PC(e)); hist[w] = (hist[w] || 0) + 1; total++; }
       }
     }
   }

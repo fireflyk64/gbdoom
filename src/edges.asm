@@ -63,6 +63,7 @@ eDom: dw
 tJs: dw
 tEnd: db
 tStart: db
+tLim: db
 tTile: db
 tFlags: db
 tZa: db
@@ -349,7 +350,7 @@ PlaceEdges:
     ld l, a
     ld a, c
     or a
-    jr z, .unext
+    jp z, .unext
     ld b, c
 .ur ld a, [de]
     inc de
@@ -372,13 +373,31 @@ PlaceEdges:
     ld [hl+], a
     inc e
     inc e
-    ld b, 30
+    ld b, c
+    inc b
 .uc ld a, [de]
     inc e
     ld [hl+], a
     dec b
     jr nz, .uc
-    pop de
+    ld a, c
+    or a
+    jr z, .u3
+    ld a, e
+    and $E0
+    or 18
+    ld e, a
+    ld a, l
+    and $E0
+    or 18
+    ld l, a
+    ld b, c
+.ud ld a, [de]
+    inc e
+    ld [hl+], a
+    dec b
+    jr nz, .ud
+.u3 pop de
     ld a, c
     or a
     jr z, .unext
@@ -672,20 +691,105 @@ CellColumn:
     jr z, .bot
     jr c, .bot
     call BandCell
-    jr .nextrow
+    jp .nextrow
 .top
     xor a
     ld [tStart], a
-    ld hl, eJT
+    ld a, 16                    ; the rows this list has to itself: down to the band, if there is one
+    ld [tLim], a
+    ld a, [eBand]
+    or a
+    jr z, .t1
+    ld a, [eB0]
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld [tLim], a
+.t1 ld hl, eJT
     ld a, [eTopN]
     jr .slope
 .bot
     ld a, [eTopN]
     ld [tStart], a
+    ld a, 16
+    ld [tLim], a
     ld hl, eJB
     ld a, [eEnd]
 .slope
+    ld [tEnd], a
+    ld a, l
+    ld [tJs], a
+    ld a, h
+    ld [tJs + 1], a
+.sl ld c, [hl]                  ; rows wholly between edges are filled in a run; a row an edge crosses, alone
+    ld a, [tEnd]
+    cp c
+    jr z, .under
+    ld h, HIGH(eFirst)
+    ld a, LOW(eFirst)
+    or c
+    ld l, a
+    ld a, [eCy]
+    cp [hl]
+    jr c, .over
+    set 4, l
+    cp [hl]
+    jr c, .one
+    LDHL16 tJs                  ; the edge is wholly above: the next
+    inc [hl]
+    jr .sl
+.one
+    LDHL16 tJs
+    ld a, [tEnd]
     call SlopeCell
+    jr .nextrow
+.over                           ; above edge c: its upper surface, down to where it first crosses (or the list's end)
+    ld b, [hl]
+    ld a, [tLim]
+    cp b
+    jr nc, .o2
+    ld b, a
+.o2 ld a, [eCy]
+    ld d, a
+    ld a, b
+    sub d
+    ld b, a
+    ld h, HIGH(eZa)
+    ld a, LOW(eZa)
+    or c
+    ld l, a
+    ld a, [hl]
+    jr .run
+.under                          ; under every edge of the list: the last one's lower surface, or what L has
+    ld a, [eCy]
+    ld d, a
+    ld a, [tLim]
+    sub d
+    ld b, a
+    ld a, [tStart]
+    cp c
+    jr z, .un
+    dec c
+    ld h, HIGH(eZb)
+    ld a, LOW(eZb)
+    or c
+    ld l, a
+    ld a, [hl]
+    jr .run
+.un push bc
+    ld a, [eY0]
+    add 4
+    ld c, a
+    LDHL16 eL
+    call At
+    pop bc
+.run
+    call FillRows
+    ld a, [eCy]
+    cp 16
+    jp nz, .row
+    ret
 .nextrow
     ld hl, eMap
     ld a, [hl]
@@ -815,6 +919,43 @@ ELook:
     ld a, 24
     ret
 .z0 xor a
+    ret
+
+; a = a surface, b = how many cell rows from the one at eMap are all it
+FillRows:
+    and 3
+    add SOLID_TILE
+    ld c, a
+    LDHL16 eMap
+    ld d, b
+.f  ld [hl], c
+    inc h
+    inc h
+    ld [hl], $0F
+    dec h
+    dec h
+    ld a, l
+    add 32
+    ld l, a
+    jr nc, .n
+    inc h
+.n  dec b
+    jr nz, .f
+    ld a, l
+    ld [eMap], a
+    ld a, h
+    ld [eMap + 1], a
+    ld a, [eCy]
+    add d
+    ld [eCy], a
+    ld a, d
+    add a
+    add a
+    add a
+    ld b, a
+    ld a, [eY0]
+    add b
+    ld [eY0], a
     ret
 
 ; hl = a boundary's record, c = a row -> a = the surface it has there
