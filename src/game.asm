@@ -18,6 +18,7 @@ wViewDirty:: db                 ; a door moved: the view again
 wUseHeld: db
 gDoors: ds 4 * 4                ; doors in motion: its record (2; 0: none), state (1 up, 2 open, 3 down), timer
 gState: db
+wDoorOpen:: ds 8                ; per door: it is not shut
 gSlotT: dw
 gTarget: dw
 wThDirty:: db
@@ -1236,8 +1237,14 @@ Doors:
     dec hl
     xor a
     ld [hl-], a
+    push de
+    ld d, [hl]
     ld [hl-], a
+    ld e, [hl]
     ld [hl], a
+    xor a
+    call DoorFlag
+    pop de
 .store
     pop hl
     ld [hl], c
@@ -1304,10 +1311,41 @@ Doors:
     inc hl
     inc hl
     ld [hl], 1
+    ld a, 1
+; a = whether the door of record de is open, for the view to choose a place's picture by.  Keeps bc
+DoorFlag:
+    push bc
+    ld b, a
+    ld a, e
+    sub LOW(DoorRecs)
+    ld l, a
+    ld a, d
+    sbc HIGH(DoorRecs)
+    ld h, a
+    REPT 3
+    srl h
+    rr l
+    ENDR
+    ld de, DoorIds
+    add hl, de
+    ld a, [hl]
+    or a
+    jr z, .no
+    add LOW(wDoorOpen - 1)
+    ld l, a
+    ld a, HIGH(wDoorOpen - 1)
+    adc 0
+    ld h, a
+    ld [hl], b
+    ld a, 1
+    ld [wViewDirty], a
+.no pop bc
     ret
 
 DoorRecs:                       ; where to stand (x, y), the sector, how high it opens
     INCBIN "build/th_doors.bin"
+DoorIds:                        ; per record: which door (1..), 0: the way out
+    INCBIN "build/th_doorids.bin"
 SightTiles:
     INCBIN "build/th_cross.bin"
 ThKinds::                       ; per kind: class, which number, how much, up to; health; its body's kind

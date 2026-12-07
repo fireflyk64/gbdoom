@@ -31,7 +31,7 @@ ENDM
 
 SECTION "evars", WRAM0
 wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
-wPlace:: dw                     ; the place unpacked
+wPlace:: ds 3                   ; the place unpacked, and which of its pictures (1: with its door open)
 nC0:: db                        ; the first cell drawn (0..159)
 nCx: db                         ; ... in the panorama (0..79)
 nDrew:: db
@@ -282,40 +282,79 @@ PlaceEdges:
     and d
     inc a
     ret z                       ; none here: the last stays
-    ld hl, wPlace
+    push de
+    ld a, d                     ; its record: 8 bytes, 2048 to a bank
+    rrca
+    rrca
+    rrca
+    and $1F
+    add E_BK_REC
+    ROMBANK
+    ld a, d
+    and 7
+    ld h, a
+    ld l, e
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    set 6, h
+    inc hl                      ; has it a door, and is that door open?  Then its second picture
+    ld a, [hl-]
+    srl a
+    ld c, 0
+    jr z, .which
+    push hl
+    add LOW(wDoorOpen - 1)
+    ld l, a
+    ld a, HIGH(wDoorOpen - 1)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    pop hl
+    or a
+    jr z, .which
+    ld c, 1
+    inc hl
+    inc hl
+    inc hl
+    inc hl
+.which
+    pop de
+    push hl
+    ld hl, wPlace               ; the one already unpacked?
     ld a, [hl+]
     cp e
     jr nz, .load
-    ld a, [hl]
+    ld a, [hl+]
     cp d
-    ret z
+    jr nz, .load
+    ld a, [hl]
+    cp c
+    jr nz, .load
+    pop hl
+    ret
 .load
     ld a, 1
     ld [nNewPlace], a
     ld hl, wPlace
     ld a, e
     ld [hl+], a
-    ld [hl], d
-    ld a, d                     ; its record: 4 bytes, 4096 to a bank
-    swap a
-    and $0F
-    add E_BK_REC
-    ROMBANK
     ld a, d
-    and $0F
-    ld h, a
-    ld l, e
-    add hl, hl
-    add hl, hl
-    set 6, h
+    ld [hl+], a
+    ld [hl], c
+    pop hl
     ld a, [hl+]
-    add E_BK_DATA
     ld b, a
+    ld a, [hl+]
+    and 1
+    ld c, a
     ld a, [hl+]
     ld e, a
     ld d, [hl]
-    ld a, b
-    ROMBANK
+    ld a, b                     ; (the places' banks may be past 255: the ninth bank bit)
+    ld [rROMB0], a
+    ld a, c
+    ld [rROMB1], a
     ; ---- unpack its 80 columns (tools/edgepack.py)
     ld hl, COLREC
     ld a, 80
@@ -452,6 +491,8 @@ PlaceEdges:
     dec a
     ldh [hT2], a
     jp nz, .ucol
+    xor a
+    ld [rROMB1], a
     ret
 
 ; ---------------------------------------------------------------- a cell column from its two boundaries

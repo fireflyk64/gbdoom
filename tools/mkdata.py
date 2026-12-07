@@ -211,23 +211,6 @@ def main():
         w(f'e_grid{o // 16384}.bin', grid[o:o + 16384])
         asm.append(f'SECTION "e_grid{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_grid{o // 16384}.bin"')
         bank += 1
-    rec = bytearray(); fb = [bytearray()]
-    for data in ED.packed:
-        if len(fb[-1]) + len(data) > 16384:
-            fb.append(bytearray())
-        rec += struct.pack('<BHx', len(fb) - 1, 0x4000 + len(fb[-1]))
-        fb[-1] += data
-    inc.append(f'DEF E_BK_REC EQU {bank}')
-    for o in range(0, len(rec), 16384):
-        w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])
-        asm.append(f'SECTION "e_rec{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_rec{o // 16384}.bin"')
-        bank += 1
-    inc.append(f'DEF E_BK_DATA EQU {bank}')
-    for i, data in enumerate(fb):
-        w(f'e_data{i}.bin', data)
-        asm.append(f'SECTION "e_data{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_data{i}.bin"')
-        bank += 1
-    assert bank <= 256, 'more than 256 banks: the ninth bank bit is not in yet'
     inc += [f'DEF E_GX0 EQU {ED.gx0}', f'DEF E_GY0 EQU {ED.gy0}', f'DEF E_G EQU {edata.G}', f'DEF E_RECIP EQU {edata.RECIP}']
     w('hy_pair.bin', hydata.PAIR)
     # things as sprites
@@ -262,6 +245,44 @@ def main():
     inc.append(f'DEF HY_LK EQU {hybrid.LK}')
     inc.append(f'DEF HY_HEAD0 EQU {(-lv.start[2] * 640 // 360) % 640}')
     assert len(lv.vertexes) <= 1024, 'more vertexes than the angle cache holds'
+    # the places, last in the ROM (only their banks may be past 255).  Each has 8 bytes: bank low, bank high |
+    # its door << 1 (0: none), address; then the bank (low, high) and address of its picture with that door open
+    fb = [bytearray()]
+
+    def put(data):
+        if len(fb[-1]) + len(data) > 16384:
+            fb.append(bytearray())
+        at = (len(fb) - 1, 0x4000 + len(fb[-1]))
+        fb[-1] += data
+        return at
+    where = [put(d) for d in ED.packed]
+    alts = {i: (d, put(data)) for i, (d, data) in sorted(ED.alt.items())}
+    nrec = (len(ED.packed) * 8 + 16383) // 16384
+    first = bank + nrec
+    rec = bytearray()
+    for i, (bk, ad) in enumerate(where):
+        d, (abk, aad) = alts.get(i, (0, (0, 0)))
+        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | d << 1, ad, (first + abk) & 255, (first + abk) >> 8, aad)
+    inc.append(f'DEF E_BK_REC EQU {bank}')
+    for o in range(0, len(rec), 16384):
+        w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])
+        asm.append(f'SECTION "e_rec{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_rec{o // 16384}.bin"')
+        bank += 1
+    assert bank == first and bank <= 256
+    for i, data in enumerate(fb):
+        w(f'e_data{i}.bin', data)
+        asm.append(f'SECTION "e_data{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_data{i}.bin"')
+        bank += 1
+    assert bank <= 512, 'more than 512 banks'
+    print(f'{len(ED.packed)} places, {len(alts)} of them with a door\'s second picture; {len(fb)} banks of them')
+    ids = bytearray()
+    for L in lv.linedefs:
+        if L['special'] == 1:
+            ids.append([s for s, _ in ED.doors].index(L['back']) + 1)
+        elif L['special'] == 11:
+            ids.append(0)
+    w('th_doorids.bin', ids)
+    inc.append(f'DEF N_DOORSEC EQU {len(ED.doors)}')
     cols = bytearray()
     for r, g, b in lv.colors + [(0, 0, 0)] * (64 - len(lv.colors)):
         cols += struct.pack('<H', r | g << 5 | b << 10)

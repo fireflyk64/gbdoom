@@ -6,6 +6,19 @@ from panoedge import columns
 
 G, W = 22, 20
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
+REACH = 1400                    # a door further than this from a place is not looked for in it
+
+
+def door_sectors(lv):
+    """the doors a player opens: [(sector, how high it opens)], in the order their lines come"""
+    out = []
+    for L in lv.linedefs:
+        if L['special'] == 1 and L['back'] >= 0 and L['back'] not in [s for s, _ in out]:
+            s = L['back']
+            near = [lv.sectors[o]['ceil'] for M in lv.linedefs if M['back'] >= 0 and s in (M['front'], M['back'])
+                    for o in (M['front'], M['back']) if o != s]
+            out.append((s, min(near) - 4))
+    return out
 
 
 class Data:
@@ -35,6 +48,32 @@ class Data:
                     q = lab.place((self.gx0 + G * i, self.gy0 + G * j), G) if i < self.nbx else None
                     self.grid.append(0xFFFF if q is None else self.index[q])
             pickle.dump((self.packed, self.grid), open(path, 'wb'))
+        # a place that sees a door has a second picture, with the door open (one door a place: the one that
+        # changes most of it)
+        self.doors = door_sectors(lv)
+        path = os.path.join(cache, f'edoors_{h}.pickle')
+        if os.path.exists(path):
+            self.alt = pickle.load(open(path, 'rb'))
+        else:
+            self.alt = {}; best = {}
+            for d, (s, target) in enumerate(self.doors):
+                was = lv.sectors[s]['ceil']
+                lv.sectors[s]['ceil'] = target
+                lab2 = panolab.Lab(lv)
+                lv.sectors[s]['ceil'] = was
+                vs = [lv.vertexes[v] for L in lv.linedefs if s in (L['front'], L['back']) for v in (L['v1'], L['v2'])]
+                cx = sum(v[0] for v in vs) / len(vs); cy = sum(v[1] for v in vs) / len(vs)
+                for i, q in enumerate(self.places):
+                    if abs(q[0] - cx) > REACH or abs(q[1] - cy) > REACH:
+                        continue
+                    img = lab2.stored(q)[0]; lab2.cache.clear()
+                    cols = columns(img)
+                    old, _ = edgepack.unpack(self.packed[i])
+                    diff = sum(1 for a, b in zip(cols, old) if a != b)
+                    if diff and diff > best.get(i, 0):
+                        splits = [edgeview.split_of(img, (c - 1) % 80, cols[c - 1], cols[c]) for c in range(80)]
+                        self.alt[i] = (d + 1, edgepack.pack(cols, splits)[0]); best[i] = diff
+            pickle.dump(self.alt, open(path, 'wb'))
 
     def place_of(self, x, y, last=None):
         """the place the ROM shows a player at (x, y): its index, or `last` where the grid has none"""
