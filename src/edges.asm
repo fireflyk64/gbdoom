@@ -127,6 +127,7 @@ tMin: db
 tMax: db
 tT: db
 tRep: db
+tPQ: db
 tReg: db                        ; the row loop is in a list (tJs, tEnd, tLim hold)
 tFlagLo: db
 tRecBase: db
@@ -1145,10 +1146,13 @@ UnpackBlock:                    ; block uK of the place of buffer uBuf
     ld [hl+], a
     dec b
     jr nz, .us
-    ld a, l
+    ld a, l                     ; (what it shares with its left neighbour: byte 17 of its record)
     and $E0
-    or 18
+    or 17
     ld l, a
+    ld a, [de]
+    inc de
+    ld [hl+], a
     ld a, c
     or a
     jp z, .unext
@@ -1392,7 +1396,7 @@ ENDC
     ld a, [hl+]
     and 15
     add a
-    inc a
+    add 2
     add l
     ld l, a
     jr nc, .pn
@@ -1462,8 +1466,11 @@ ENDC
     jr nz, .ps
     ld a, e
     and $E0
-    or 18
+    or 17
     ld e, a
+    ld a, [hl+]
+    ld [de], a
+    inc e
     ld a, c
     or a
     jr z, .pn
@@ -1569,11 +1576,19 @@ ChildBlock:
     pop bc
     bit 3, b
     jr z, .nosp
-    ld a, [de]
+    ld a, [de]                  ; its split, and what it shares with its left neighbour
     inc de
     inc l
     ld [hl], a
-    dec l
+    ld a, l
+    add 16
+    ld l, a
+    ld a, [de]
+    inc de
+    ld [hl], a
+    ld a, l
+    sub 17
+    ld l, a
 .nosp
     bit 4, b
     call nz, .moved
@@ -1599,8 +1614,11 @@ ChildBlock:
     pop hl
     push hl
     ld a, l
-    or 18
+    or 17
     ld l, a
+    ld a, [de]
+    inc de
+    ld [hl+], a
     ld a, c
     or a
     jr z, .oe
@@ -1775,6 +1793,10 @@ ChildBlock:
     pop hl
     ret
 
+CellColumnSame:                 ; (from ColumnAny: the surfaces are the same down both)
+    ld a, 1
+    jp CellColumn.ent
+
 ; ---------------------------------------------------------------- a cell column from its two boundaries
 ; Most cell columns have the same surfaces down both boundaries, and no two of their edges in one cell: those
 ; are done here, straight from the two records.  The rest: CellColumn, which does every case
@@ -1843,7 +1865,7 @@ ColumnAny:
     cp l
     set 4, l
     pop hl
-    jp c, CellColumn            ; it begins in a cell the one above is still in: the long way
+    jp c, CellColumnSame        ; it begins in a cell the one above is still in: the long way
     push hl
     ld h, HIGH(eFirst)
     ld l, c
@@ -2000,6 +2022,9 @@ ColumnAny:
     ret
 
 CellColumn:
+    xor a
+.ent
+    ld b, a
     LDHL16H eL
     ld a, [hl]
     ld [eNL], a
@@ -2008,31 +2033,20 @@ CellColumn:
     ld [eNR], a
     ld a, [hl]
     ld [eSplit], a
-    ; the surfaces they share from the top
-    ld a, [eNL]
-    ld b, a
-    ld a, [eNR]
-    cp b
-    jr nc, .m1
-    ld b, a
-.m1 inc b
-    LDHL16H eL
-    inc l
-    inc l
-    ld d, h
-    ld e, l
-    LDHL16H eR
-    inc l
-    inc l
-    ld c, 0
-.pf ld a, [de]
-    cp [hl]
-    jr nz, .pe
-    inc e
-    inc l
-    inc c
-    dec b
-    jr nz, .pf
+    ld a, l                     ; the surfaces they share from the top and from the bottom: stored with R (byte
+    add 16                      ;   17 of its record: edgepack.pq) when its surfaces are not L's
+    ld l, a
+    ld a, [hl]
+    ld [tPQ], a
+    swap a
+    and 15
+    ld c, a
+    ld a, b
+    or a
+    jr z, .pe
+    ld a, [eNL]                 ; (the same surfaces down both)
+    inc a
+    ld c, a
 .pe ld a, c
     ld [eP], a
     ld a, [eNL]
@@ -2053,38 +2067,9 @@ CellColumn:
 .diff
     ld a, 1
     ldh [eBand], a
-    ld a, [eNL]                 ; ... and from the bottom, of those left
-    ld b, a
-    ld a, [eNR]
-    cp b
-    jr nc, .m2
-    ld b, a
-.m2 inc b
-    ld a, b
-    sub c
-    ld b, a
-    ld c, 0
-    or a
-    jr z, .se
-    LDHL16H eL
-    ld a, [eNL]
-    add 2
-    add l
-    ld e, a
-    ld d, h
-    LDHL16H eR
-    ld a, [eNR]
-    add 2
-    add l
-    ld l, a
-.sf ld a, [de]
-    cp [hl]
-    jr nz, .se
-    dec e
-    dec l
-    inc c
-    dec b
-    jr nz, .sf
+    ld a, [tPQ]
+    and 15
+    ld c, a
 .se ld a, c
     ld [eQ], a
     ld a, [eP]

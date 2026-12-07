@@ -56,9 +56,12 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 
 - E1M1: 40 of 40 test views identical to the reference.
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window (18 cell columns)
-  takes 1.47 VBlanks on average over 300 views and 3.31 at worst (1.75 and 4.09 before the long column path
+  takes 1.45 VBlanks on average over 300 views and 3.26 at worst (1.75 and 4.09 before the long column path
   was tightened; `tools/worst.txt` has the twelve slowest views, `node tools/pcprof.cjs -l $(cat
-  tools/worst.txt)` profiles them: 3.40 VBlanks before, 2.73 now). The map as drawn is copied for VBlank to
+  tools/worst.txt)` profiles them: 3.40 VBlanks before, 2.67 now).
+  What a wall-end column shares with its left neighbour (surfaces from the top, from the bottom:
+  `edgepack.pq`) is stored with it, a byte, so the column code need not compare the two: 0.5 MB more
+  (the level is 7.4 MB, 454 banks), 2% off the slowest views. The map as drawn is copied for VBlank to
   send, so the next picture is begun at once. Walking through E1M1 shows 13 to 23 pictures a second.
 - Busy places (`HEAVY` in `tools/edata.py`, off at 0 as it is now): at 26, the places with a wall's end in 26
   or more of their 80 cell columns (3,596 of E1M1's 8,110) show no picture in between them and their
