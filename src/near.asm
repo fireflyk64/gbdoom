@@ -214,8 +214,13 @@ RenderHybrid::
     ld [hl+], a
     inc c
     ENDR
+    ld a, [wViewDirty]          ; (a door moved: as if he had stepped)
+    ld e, a
+    xor a
+    ld [wViewDirty], a
     ld a, [nNewPlace]
     or d
+    or e
     jr z, .still
     ld a, 3                     ; he stepped, or the far picture is another: both halves are old
     ld [nStale], a

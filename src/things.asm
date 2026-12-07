@@ -51,6 +51,18 @@ SECTION "things", ROM0
 ; in VBlank: a new table (and its pictures) if one waits and the map is not being copied this time;
 ; then the sprites to OAM, moved by as much as the player has turned since the table was made
 SpritesVBlank::
+    ld a, [wCool]               ; the sight: a burst for a moment after a shot
+    cp FIRE_T - 3
+    ld a, OBJ_TILE0 + 78
+    jr c, .x1
+    ld a, OBJ_TILE0 + 76
+.x1 ld hl, $FE00 + 39 * 4       ; (the last sprite, in the middle of the view)
+    ld [hl], 64 + 16 - 8
+    inc l
+    ld [hl], 64 + 8 - 4
+    inc l
+    ld [hl+], a
+    ld [hl], TH_XATTR
     ld a, [wOamReady]
     or a
     jr z, .adj
@@ -82,7 +94,7 @@ SpritesVBlank::
     ld [wOamReady], a
     call .buf
     ld de, $FE00
-    ld c, 40
+    ld c, 38
 .fc ld a, [hl+]
     ld [de], a
     inc e
@@ -573,7 +585,7 @@ Things::
     ld b, a
     ld a, [tObjN]
     add b
-    cp 41
+    cp 39                       ; (the last two sprites are the sight's)
     jp nc, .rest
     ld a, [wShownN]             ; for the weapon: what is shown, nearest first: which, where across, how big
     ld e, a
@@ -693,7 +705,7 @@ Things::
     LDHL16 tOam
     ld a, [tObjN]
     ld b, a
-    ld a, 40
+    ld a, 38
     sub b
     jr z, .tail
     ld b, a

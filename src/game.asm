@@ -13,7 +13,13 @@ wBullets:: db
 wShells:: db
 wGameTicks:: db                 ; VBlanks since the rules last ran
 wScan: db
-wCool: db
+wCool:: db
+wViewDirty:: db                 ; a door moved: the view again
+wUseHeld: db
+gDoors: ds 4 * 4                ; doors in motion: its record (2; 0: none), state (1 up, 2 open, 3 down), timer
+gState: db
+gSlotT: dw
+gTarget: dw
 wThDirty:: db
 wHudDirty:: db
 wRnd: db
@@ -40,6 +46,23 @@ InitGame::
     ld [wThDirty], a
     ld a, $5A
     ld [wRnd], a
+    ; the sight: the last sprite, in the middle of the view; its two pictures
+    ld hl, $FE00 + 39 * 4
+    ld a, 64 + 16 - 8
+    ld [hl+], a
+    ld a, 64 + 8 - 4
+    ld [hl+], a
+    ld a, OBJ_TILE0 + 78
+    ld [hl+], a
+    ld [hl], TH_XATTR
+    ld hl, SightTiles
+    ld de, $8000 + (OBJ_TILE0 + 76) * 16
+    ld b, 64
+.sx ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .sx
     ; the things: from ROM to RAM, each as its kind starts
     ld a, TH_BK
     ROMBANK
@@ -140,6 +163,9 @@ Game::
     ld [wHudDirty], a
     call Shoot
 .nofire
+    push bc
+    call Doors
+    pop bc
     ld a, [wScan]
     cp SCAN_T
     ret c
@@ -576,5 +602,246 @@ HudStats::
     ld [hl+], a
     ret
 
+; ---- doors.  Button B by one opens it (2 a VBlank up to its height), it waits, and comes down again
+; b = VBlanks gone by
+Doors:
+    ld a, b
+    ld [gDx], a
+    ldh a, [hJoy]
+    bit 5, a
+    jr nz, .held
+    xor a
+    ld [wUseHeld], a
+    jp .move
+.held
+    ld a, [wUseHeld]
+    or a
+    jp nz, .move
+    inc a
+    ld [wUseHeld], a
+    ld hl, DoorRecs             ; a door within 80 each way
+    ld b, N_DOORS
+.find
+    push bc
+    push hl
+    ldh a, [hPX]
+    ld e, a
+    ldh a, [hPX + 1]
+    ld d, a
+    ld a, [hl+]
+    sub e
+    ld c, a
+    ld a, [hl+]
+    sbc d
+    ld b, a
+    push hl
+    ld h, b
+    ld l, c
+    call Game.abs
+    ld a, h
+    or a
+    ld a, l
+    pop hl
+    jr nz, .nx
+    cp 80
+    jr nc, .nx
+    ldh a, [hPY]
+    ld e, a
+    ldh a, [hPY + 1]
+    ld d, a
+    ld a, [hl+]
+    sub e
+    ld c, a
+    ld a, [hl+]
+    sbc d
+    ld b, a
+    push hl
+    ld h, b
+    ld l, c
+    call Game.abs
+    ld a, h
+    or a
+    ld a, l
+    pop hl
+    jr nz, .nx
+    cp 80
+    jr nc, .nx
+    ld a, [hl+]
+    and [hl]
+    inc a
+    jp z, Start                 ; the way out: (for now) the level again
+    pop de
+    pop bc
+    call .open
+    jr .move
+.nx pop hl
+    pop bc
+    ld de, 8
+    add hl, de
+    dec b
+    jr nz, .find
+.move                           ; every door in motion
+    ld hl, gDoors
+    ld b, 4
+.d  push bc
+    push hl
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    or e
+    jp z, .dn
+    ld a, [hl+]
+    ld [gState], a
+    ld a, l
+    ld [gSlotT], a
+    ld a, h
+    ld [gSlotT + 1], a
+    ld hl, 4
+    add hl, de
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    ld [gTarget], a
+    ld a, [hl]
+    ld [gTarget + 1], a
+    ld h, b
+    ld l, c
+    call SectorPtr              ; its floor, its ceiling (as the view and the walking read them)
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl-]
+    ld b, a
+    push hl
+    ld a, [gState]
+    cp 2
+    jr z, .wait
+    jr nc, .down
+    ld a, [gDx]                 ; up
+    add a
+    add c
+    ld c, a
+    ld a, b
+    adc 0
+    ld b, a
+    ld hl, gTarget
+    ld a, c
+    sub [hl]
+    inc hl
+    ld a, b
+    sbc [hl]
+    bit 7, a
+    jr nz, .store
+    ld a, [gTarget]
+    ld c, a
+    ld a, [gTarget + 1]
+    ld b, a
+    LDHL16 gSlotT
+    ld [hl], 255                ; open: it waits
+    dec hl
+    ld [hl], 2
+    jr .store
+.down
+    ld a, [gDx]
+    add a
+    ld l, a
+    ld a, c
+    sub l
+    ld c, a
+    ld a, b
+    sbc 0
+    ld b, a
+    ld a, e
+    sub c
+    ld a, d
+    sbc b
+    bit 7, a
+    jr nz, .store
+    ld b, d                     ; shut: its place is free
+    ld c, e
+    LDHL16 gSlotT
+    dec hl
+    xor a
+    ld [hl-], a
+    ld [hl-], a
+    ld [hl], a
+.store
+    pop hl
+    ld [hl], c
+    inc hl
+    ld [hl], b
+    ld a, 1
+    ld [wViewDirty], a
+    jr .dn0
+.wait
+    pop hl
+    LDHL16 gSlotT
+    ld a, [gDx]
+    ld b, a
+    ld a, [hl]
+    sub b
+    ld [hl], a
+    jr nc, .dn0
+    dec hl
+    ld [hl], 3
+.dn0
+    ld a, 1
+    ldh [rSVBK], a
+.dn pop hl
+    ld de, 4
+    add hl, de
+    pop bc
+    dec b
+    jp nz, .d
+    ret
+.open                           ; de = the door's record: in motion already (coming down: up again)? else a free place
+    ld hl, gDoors
+    ld b, 4
+.o1 ld a, [hl+]
+    cp e
+    jr nz, .o2
+    ld a, [hl]
+    cp d
+    jr nz, .o2
+    inc hl
+    ld a, [hl]
+    cp 3
+    ret nz
+    ld [hl], 1
+    ret
+.o2 inc hl
+    inc hl
+    inc hl
+    dec b
+    jr nz, .o1
+    ld hl, gDoors
+    ld b, 4
+.o3 ld a, [hl+]
+    or [hl]
+    jr z, .o4
+    inc hl
+    inc hl
+    inc hl
+    dec b
+    jr nz, .o3
+    ret
+.o4 ld [hl], d
+    dec hl
+    ld [hl], e
+    inc hl
+    inc hl
+    ld [hl], 1
+    ret
+
+DoorRecs:                       ; where to stand (x, y), the sector, how high it opens
+    INCBIN "build/th_doors.bin"
+SightTiles:
+    INCBIN "build/th_cross.bin"
 ThKinds::                       ; per kind: class, which number, how much, up to; health; its body's kind
     INCBIN "build/th_kinds.bin"

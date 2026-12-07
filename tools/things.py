@@ -173,11 +173,34 @@ def data(wad, lv, lab):
     edges = [round(256 * math.log2(kk / math.sqrt(SCALES[i] * SCALES[i + 1]))) for i in range(len(SCALES) - 1)]
     far = round(256 * math.log2(kk / SCALES[0] * 1.4))
     thr = b''.join(struct.pack('<H', v) for v in [far] + edges)
+    # the sight: a small cross, and a burst for when the pistol fires, in the brightest colour any palette has
+    best = max(((float(c.sum()), p, i + 1) for p, cen in enumerate(pals) if cen is not None for i, c in enumerate(cen)))
+    cross = ['........'] * 5 + ['...##...', '...##...', '.##..##.', '.##..##.', '...##...', '...##...'] + ['........'] * 5
+    burst = ['........'] * 3 + ['#..##..#', '.#.##.#.', '..####..', '.######.', '########', '########', '.######.', '..####..',
+                                '.#.##.#.', '#..##..#'] + ['........'] * 3
+    xt = bytearray()
+    for pic in (burst, cross):
+        for row in pic:
+            bits = sum(0x80 >> x for x in range(8) if row[x] == '#')
+            xt += bytes([bits if best[2] & 1 else 0, bits if best[2] & 2 else 0])
+    # doors a player opens (line special 1) and the way out (11): where to stand, which sector, how high it opens
+    doors = bytearray()
+    for L in lv.linedefs:
+        if L['special'] not in (1, 11):
+            continue
+        (x1, y1), (x2, y2) = lv.vertexes[L['v1']], lv.vertexes[L['v2']]
+        if L['special'] == 11:
+            doors += struct.pack('<hhHh', (x1 + x2) // 2, (y1 + y2) // 2, 0xFFFF, 0)
+            continue
+        s = L['back']
+        near = [lv.sectors[o]['ceil'] for M in lv.linedefs if M['back'] >= 0 and s in (M['front'], M['back'])
+                for o in (M['front'], M['back']) if o != s]
+        doors += struct.pack('<hhHh', (x1 + x2) // 2, (y1 + y2) // 2, s, min(near) - 4)
     rules = bytearray()
     for t in kinds:
         r = RULES.get(t, (0,)) + (0,) * 6
         rules += bytes([r[0], r[1], r[2], r[3], r[4], kinds.index(r[5]) if r[5] else 0, 0, 0])
-    return dict(rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
+    return dict(cross=bytes(xt), xattr=best[1], doors=bytes(doors), rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
                 opal=bytes(opal), thr=thr, lku=round(256 * math.log2(kk * 16)))
 
 
