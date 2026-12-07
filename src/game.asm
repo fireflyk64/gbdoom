@@ -13,6 +13,7 @@ wBullets:: db
 wShells:: db
 wGameTicks:: db                 ; VBlanks since the rules last ran
 wScan: db
+wSee: db
 wCool:: db
 wViewDirty:: db                 ; a door moved: the view again
 wUseHeld: db
@@ -192,8 +193,18 @@ Game::
     pop bc
     push bc
     call Missiles
+    pop bc
+    ld a, [wSee]                ; a look for a clear line is dear: one every 4 VBlanks at the most
+    add b
+    ld [wSee], a
+    cp 4
+    jr c, .nosee
+    xor a
+    ld [wSee], a
+    push bc
     call SeeOne
     pop bc
+.nosee
     ld a, [wScan]
     cp SCAN_T
     ret c
