@@ -24,8 +24,8 @@ left 128 pixels.
 - **The build** (`tools/pano.py`, `tools/panoedge.py`, `tools/edgepack.py`, `tools/edata.py`) makes, for a
   place every 22 units of the level, the whole turn seen from it, and keeps it as edges: at each of the 80
   cell boundaries, the surfaces down the column and the rows where they change, with where a wall's end falls
-  between two boundaries. Packed in bytes, each place on its own: about 425 bytes, 3.5 MB for E1M1, and as much again for
-  the second pictures of places that see a door. The places' banks may be past 255 (the ninth bank bit).
+  between two boundaries. Packed in bytes, each place on its own: about 425 bytes, 3.5 MB for E1M1, and 0.9 MB more for
+  the second pictures of the 2,159 places that see a door (311 banks, 4.9 MB, in all). The places' banks may be past 255 (the ninth bank bit).
 - **The ROM** (`src/edges.asm`, which is `tools/edgeview.py` line for line) unpacks the place nearest the
   player when he comes to it, and makes each cell column of the view from the two boundaries either side:
   an edge between surfaces both have runs straight from one row to the other and its cells come from the edge
