@@ -304,7 +304,8 @@ def main():
     rec = bytearray()
     for i, (bk, ad) in enumerate(where):
         pb, pa = pat.get(i, (-first, 0))
-        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, (first + pb) & 255, (first + pb) >> 8, pa)
+        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, (first + pb) & 255, (first + pb) >> 8 | (0x80 if edata.HEAVY and ED.heavy(i) else 0), pa)
+    print(f'{sum(ED.heavy(i) for i in range(len(ED.packed)))} busy places: no pictures between them and their neighbours')
     inc.append(f'DEF E_BK_REC EQU {bank}')
     for o in range(0, len(rec), 16384):
         w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])

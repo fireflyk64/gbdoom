@@ -56,11 +56,14 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 
 - E1M1: 40 of 40 test views identical to the reference.
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window (18 cell columns)
-  takes 1.6 VBlanks on average over the test views and 3.7 at worst (the worst are pictures between two
-  places). The map as drawn is copied for VBlank to send, so the next picture is begun at once.
+  takes 1.2 VBlanks on average over the test views and 2.3 at worst. The map as drawn is copied for VBlank to send, so the next picture is begun at once.
   Walking through E1M1 shows 8 to 23 pictures a second; `tools/playprof.cjs` says where the time goes while
   walking: about 25% in drawing, 8% unpacking places, 12% in the things and the rules, 30% idle (a new picture
   is only due when the player has gone half way to the next place).
+- Busy places (`HEAVY` in `tools/edata.py`: a wall's end in 26 or more of the 80 cell columns; 3,596 of
+  E1M1's 8,110) have no picture in between them and their neighbours: that picture is the slow one (it cannot
+  use the ready-made cells). With it gone a whole window takes 1.2 VBlanks on average and 2.3 at worst; in
+  those places the picture changes once a place, 13 times a second at walking speed.
 - Ready-made cells (`make TILES=1`, the default): the cell columns where a wall's end falls are the slow ones
   to work out, so each place stores their finished cells (tile and attributes, in runs: about 400 bytes a
   place) and its own picture copies them. `make TILES=0` leaves them out: the level is 3.7 MB, not 7.4, and

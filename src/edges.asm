@@ -454,7 +454,7 @@ Places:
     cp e
     jr c, .yaxis
     or a
-    jr z, .nob
+    jp z, .nob
     ld a, [eOx]
     bit 7, a
     jr nz, .xm
@@ -462,7 +462,7 @@ Places:
     jr .nbr
 .xm ld a, b
     or a
-    jr z, .nob
+    jp z, .nob
     dec b
     jr .nbr
 .yaxis
@@ -503,6 +503,25 @@ Places:
     ld [eMix], a
     or a
     jr z, .nob
+    LDDE16 wPlace               ; a busy place (its record says), or its neighbour one: no picture in between
+    call RecOf
+    ld a, l
+    add 5
+    ld l, a
+    ld b, [hl]
+    LDDE16 eB
+    call RecOf
+    ld a, l
+    add 5
+    ld l, a
+    ld a, [hl]
+    or b
+    rlca
+    jr nc, .mixed
+    xor a
+    ld [eMix], a
+    jr .nob
+.mixed
     ld hl, wPlace               ; half way: the same picture from either side: the lower-numbered place leads
     ld a, [eB]
     sub [hl]
@@ -1376,6 +1395,7 @@ ENDC
     ld a, [hl+]
     ld [rROMB0], a
     ld a, [hl+]
+    and 1
     ld [rROMB1], a
     ld a, [hl+]
     ld h, [hl]

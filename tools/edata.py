@@ -9,6 +9,7 @@ from panoedge import columns
 G, W = 22, 18
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
 REACH = 1400                    # a door further than this from a place is not looked for in it
+HEAVY = 26                      # (0: no place is)
 BLK = 256                       # colours: one set of palettes for a block of BLK x BLK points of the grid: here the
                                 # whole level, so that a surface's colour never changes as the player walks
 SOLID_TILE, VLINE_TILE = 76, 83
@@ -247,6 +248,16 @@ class Data:
         v = self.grid[j * 256 + i] if 0 <= i < 256 and 0 <= j < self.nby else 0xFFFF
         return last if v == 0xFFFF else v
 
+    def heavy(self, i):
+        """a wall's end falls in HEAVY or more of the place's 80 cell columns: pictures between it and its
+        neighbours take the ROM too long, and are not shown"""
+        if not hasattr(self, '_heavy'):
+            self._heavy = []
+            for d in self.packed:
+                cols, _ = edgepack.unpack(d)
+                self._heavy.append(sum(cols[c][0] != cols[(c + 1) % 80][0] for c in range(80)) >= HEAVY)
+        return self._heavy[i]
+
     def between(self, x, y, last=None):
         """-> (the place nearest the player, the next one along the way he is off it or None, how far he is
         between them in sixteenths: 0 or 8: one picture in between).  The nearest is `last` where the grid has none"""
@@ -266,6 +277,8 @@ class Data:
         if b == 0xFFFF or b == a:
             return a, None, 0
         if o * 2 <= G // 2:                               # near the place: its picture as it is
+            return a, None, 0
+        if self.heavy(a) or self.heavy(b):                # a busy place: no picture in between (it is the slow one)
             return a, None, 0
         return min(a, b), max(a, b), 8                    # else the two half and half (the same from either side)
 
