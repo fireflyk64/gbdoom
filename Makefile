@@ -5,8 +5,8 @@
 WAD   ?= doom1.wad
 LEVEL ?= E1M1
 PY    ?= python3
-SRC = src/main.asm src/math.asm src/render.asm src/collide.asm src/present.asm src/near.asm src/things.asm src/game.asm
-TOOLS = tools/mkdata.py tools/level.py tools/wad.py tools/atlas.py tools/pvs.py tools/pvs.c tools/script.py tools/junction.py tools/cells.py tools/engine.py tools/hybrid.py tools/hydata.py tools/things.py tools/pano.py tools/pano.c tools/panolab.py
+SRC = src/main.asm src/math.asm src/render.asm src/collide.asm src/present.asm src/edges.asm src/things.asm src/game.asm
+TOOLS = tools/mkdata.py tools/level.py tools/wad.py tools/atlas.py tools/pvs.py tools/pvs.c tools/script.py tools/junction.py tools/cells.py tools/engine.py tools/hybrid.py tools/hydata.py tools/edata.py tools/edgepack.py tools/edgeview.py tools/panoedge.py tools/things.py tools/pano.py tools/pano.c tools/panolab.py
 
 all: build/gbdoom.gbc
 

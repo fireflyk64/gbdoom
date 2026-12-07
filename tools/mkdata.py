@@ -176,9 +176,11 @@ def main():
         asm.append(f'SECTION "lv_junc{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_junc{o // 16384}.bin"')
         bank += 1
     # the draw scripts: a table of (bank, address) per subsector and direction, then the scripts, each whole in a bank
-    D = hydata.Data(lv, pvsmod.compute(lv), J)
-    S = D.scripts
-    hb = D.bins()
+    import panolab, edata
+    lab = panolab.Lab(lv)
+    ED = edata.Data(lv, lab)
+    S = []                                        # (no draw scripts: the view is from stored places)
+    hb = dict(tables=hydata.tables())
     table = bytearray(); banks = [bytearray()]
     for scripts in S:
         for sc in scripts:
@@ -202,39 +204,35 @@ def main():
     asm.append(f'SECTION "hy_tables", ROMX[$4000], BANK[{bank}]\nIlogTab::\n    INCBIN "build/hy_tables.bin"')
     inc.append(f'DEF HY_BK_TAB EQU {bank}')
     bank += 1
-    inc.append(f'DEF HY_BK_SEG2 EQU {bank}')
-    for o in range(0, len(hb['seg2']), 16384):
-        w(f'hy_seg2_{o // 16384}.bin', hb['seg2'][o:o + 16384])
-        asm.append(f'SECTION "hy_seg2_{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_seg2_{o // 16384}.bin"')
+    # the stored places: which a point of the grid shows (512 bytes a row), where each is, and the places packed
+    grid = b''.join(struct.pack('<H', v) for v in ED.grid)
+    inc.append(f'DEF E_BK_GRID EQU {bank}')
+    for o in range(0, len(grid), 16384):
+        w(f'e_grid{o // 16384}.bin', grid[o:o + 16384])
+        asm.append(f'SECTION "e_grid{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_grid{o // 16384}.bin"')
         bank += 1
-    assert len(hb['block']) <= 16384
-    w('hy_block.bin', hb['block'])
-    asm.append(f'SECTION "hy_block", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_block.bin"')
-    inc.append(f'DEF HY_BK_BLOCK EQU {bank}')
-    bank += 1
     rec = bytearray(); fb = [bytearray()]
-    for data in hb['far']:
+    for data in ED.packed:
         if len(fb[-1]) + len(data) > 16384:
             fb.append(bytearray())
         rec += struct.pack('<BHx', len(fb) - 1, 0x4000 + len(fb[-1]))
         fb[-1] += data
-    assert len(rec) <= 16384
-    w('hy_prec.bin', rec)
-    asm.append(f'SECTION "hy_prec", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_prec.bin"')
-    inc.append(f'DEF HY_BK_PREC EQU {bank}')
-    bank += 1
-    inc.append(f'DEF HY_BK_FAR EQU {bank}')
-    for i, data in enumerate(fb):
-        w(f'hy_far{i}.bin', data)
-        asm.append(f'SECTION "hy_far{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/hy_far{i}.bin"')
+    inc.append(f'DEF E_BK_REC EQU {bank}')
+    for o in range(0, len(rec), 16384):
+        w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])
+        asm.append(f'SECTION "e_rec{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_rec{o // 16384}.bin"')
         bank += 1
-    inc.append(f'DEF HY_MINX EQU {D.minx}')
-    inc.append(f'DEF HY_MINY EQU {D.miny}')
-    inc.append(f'DEF HY_NBY EQU {D.nby}')
+    inc.append(f'DEF E_BK_DATA EQU {bank}')
+    for i, data in enumerate(fb):
+        w(f'e_data{i}.bin', data)
+        asm.append(f'SECTION "e_data{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_data{i}.bin"')
+        bank += 1
+    assert bank <= 256, 'more than 256 banks: the ninth bank bit is not in yet'
+    inc += [f'DEF E_GX0 EQU {ED.gx0}', f'DEF E_GY0 EQU {ED.gy0}', f'DEF E_G EQU {edata.G}', f'DEF E_RECIP EQU {edata.RECIP}']
     w('hy_pair.bin', hydata.PAIR)
     # things as sprites
     import things
-    T = things.data(wad, lv, D.lab)
+    T = things.data(wad, lv, lab)
     assert len(T['things']) + len(T['vis']) <= 16384
     w('th_things.bin', T['things'] + T['vis'])
     asm.append(f'SECTION "th_things", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_things.bin"')

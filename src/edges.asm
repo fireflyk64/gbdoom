@@ -1,0 +1,1249 @@
+; The view from stored places (tools/edgepack.py, tools/edgeview.py, line for line): every 22 units the level
+; has a place whose whole turn is stored as edges: at each of the 80 cell boundaries, the surfaces down the
+; column and the rows where they change.  The place nearest the player is unpacked when he comes to it; a cell
+; column is made from the two boundaries either side of it.  Turning is the scroll register; only the columns
+; that come into the window are made for it.
+DEF COLREC      EQU $A000       ; cart RAM: the place's 80 columns, 32 bytes each: rows, split, surfaces (16), rows (14)
+DEF NWIN        EQU 20          ; cells drawn: the 16 or 17 seen and a margin to turn into
+DEF LcosTab     EQU $4800
+DEF ExpTab      EQU $5200
+DEF AtanTab     EQU $6A00
+DEF EdgeTab     EQU $7400
+
+MACRO LDHL16
+    ld a, [\1]
+    ld l, a
+    ld a, [\1 + 1]
+    ld h, a
+ENDM
+MACRO LDDE16
+    ld a, [\1]
+    ld e, a
+    ld a, [\1 + 1]
+    ld d, a
+ENDM
+MACRO LDBC16
+    ld a, [\1]
+    ld c, a
+    ld a, [\1 + 1]
+    ld b, a
+ENDM
+
+SECTION "evars", WRAM0
+wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
+wPlace:: dw                     ; the place unpacked
+nC0:: db                        ; the first cell drawn (0..159)
+nCx: db                         ; ... in the panorama (0..79)
+nDrew:: db
+nKa: db                         ; the cell columns of the window being drawn this time: from, to before
+nKb: db
+nNewPlace: db
+nLastC0: db
+nDelta: db
+eK: db
+eM: db
+eL: dw                          ; the two boundaries' records
+eR: dw
+eNL: db
+eNR: db
+eSplit: db
+eP: db                          ; surfaces they share from the top, from the bottom
+eQ: db
+eTopN: db                       ; joined edges above the band, and one past the last below it
+eEnd: db
+eBand: db                       ; the boundaries differ: the rows where, from, to before
+eB0: db
+eB1: db
+eY0: db
+eJT: db                         ; the first edge of the top list not yet wholly above the row; of the bottom list
+eJB: db
+eMap: dw
+eDom: dw
+tJs: dw
+tEnd: db
+tStart: db
+tTile: db
+tFlags: db
+tZa: db
+tZb: db
+tMin: db
+tMax: db
+tT: db
+tRec: dw
+
+SECTION "eedges", WRAM0, ALIGN[6]
+eYl: ds 16                      ; the joined edges: row at the left boundary, at the right,
+eYr: ds 16
+eZa: ds 16                      ;   the surface above, below
+eZb: ds 16
+
+SECTION "edges", ROM0
+RenderHybrid::
+    di
+    LDHL16 wHead
+    ei
+    ld bc, 1204                 ; the window: from 76 pixels left of the middle, rounded down to a cell
+    add hl, bc
+    REPT 3
+    srl h
+    rr l
+    ENDR
+    ld a, h
+    or a
+    jr nz, .sub
+    ld a, l
+    cp 160
+    jr c, .c0
+.sub
+    ld a, l
+    sub 160
+.c0 ld [nC0], a
+    cp 80
+    jr c, .cx
+    sub 80
+.cx ld [nCx], a
+    call FindSubsector          ; the eye is 41 above the floor it stands on
+    ld a, l
+    ld [wSsec], a
+    ld a, h
+    ld [wSsec + 1], a
+    call SsecPtr
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    call SegPtr
+    ld bc, 4
+    add hl, bc
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    call SectorPtr
+    ld a, [hl+]
+    ld [wPlayerZ], a
+    add VIEWZ
+    ldh [hViewZ], a
+    ld a, [hl]
+    ld [wPlayerZ + 1], a
+    adc 0
+    ldh [hViewZ + 1], a
+    ld a, 1
+    ldh [rSVBK], a
+    xor a
+    ld [nNewPlace], a
+    call PlaceEdges
+    ; what to draw: all the window at a new place (or when a view is being checked); the columns that came
+    ; into it if the player only turned; else nothing
+    ld a, [nC0]
+    ld hl, nLastC0
+    ld b, [hl]
+    ld [hl], a
+    sub b
+    jr nc, .d1
+    add 160
+.d1 ld [nDelta], a
+    ld a, [wTest]
+    ld hl, nNewPlace
+    or [hl]
+    jr nz, .full
+    ld a, [nDelta]
+    or a
+    jr nz, .moved
+    ld [nDrew], a
+    ret
+.moved
+    ld b, a
+    cp NWIN
+    jr nc, .fromleft
+    ld a, NWIN
+    sub b
+    ld [nKa], a
+    ld a, NWIN
+    ld [nKb], a
+    jr .wn
+.fromleft
+    ld a, 160
+    sub b
+    cp NWIN
+    jr nc, .full
+    ld [nKb], a
+    xor a
+    ld [nKa], a
+    jr .wn
+.full
+    xor a
+    ld [nKa], a
+    ld a, NWIN
+    ld [nKb], a
+.wn ld a, 1
+    ld [nDrew], a
+    ld a, 3
+    ld [wPhase], a
+    ld a, HY_BK_TAB
+    ROMBANK
+    ld a, [nKa]
+    ld [eK], a
+.col
+    ld a, [nCx]
+    ld hl, eK
+    add [hl]
+    cp 80
+    jr c, .l1
+    sub 80
+.l1 ld b, a
+    call .rec
+    ld a, l
+    ld [eL], a
+    ld a, h
+    ld [eL + 1], a
+    ld a, b
+    inc a
+    cp 80
+    jr c, .r1
+    xor a
+.r1 call .rec
+    ld a, l
+    ld [eR], a
+    ld a, h
+    ld [eR + 1], a
+    ld a, [nC0]
+    ld hl, eK
+    add [hl]
+    and 31
+    ld [eM], a
+    call CellColumn
+    ld hl, eK
+    inc [hl]
+    ld a, [nKb]
+    cp [hl]
+    jr nz, .col
+    ret
+.rec                            ; a = column -> hl = its record
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, h
+    add HIGH(COLREC)
+    ld h, a
+    ret
+
+; the place for where the player is: the grid's point nearest him says which; if it is another, unpack it
+PlaceEdges:
+    ld a, 7
+    ld [wPhase], a
+    ldh a, [hPX]
+    sub LOW((E_GX0 - E_G / 2) & $FFFF)
+    ld e, a
+    ldh a, [hPX + 1]
+    sbc HIGH((E_GX0 - E_G / 2) & $FFFF)
+    ld d, a
+    ld bc, E_RECIP
+    call MulU16
+    ldh a, [hP0 + 2]
+    push af
+    ldh a, [hPY]
+    sub LOW((E_GY0 - E_G / 2) & $FFFF)
+    ld e, a
+    ldh a, [hPY + 1]
+    sbc HIGH((E_GY0 - E_G / 2) & $FFFF)
+    ld d, a
+    ld bc, E_RECIP
+    call MulU16
+    ldh a, [hP0 + 2]
+    ld b, a                     ; the row: 512 bytes each, 32 to a bank
+    rlca
+    rlca
+    rlca
+    and 7
+    add E_BK_GRID
+    ROMBANK
+    ld a, b
+    and 31
+    add a
+    add $40
+    ld h, a
+    pop af
+    add a
+    ld l, a
+    jr nc, .nc
+    inc h
+.nc ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    and d
+    inc a
+    ret z                       ; none here: the last stays
+    ld hl, wPlace
+    ld a, [hl+]
+    cp e
+    jr nz, .load
+    ld a, [hl]
+    cp d
+    ret z
+.load
+    ld a, 1
+    ld [nNewPlace], a
+    ld hl, wPlace
+    ld a, e
+    ld [hl+], a
+    ld [hl], d
+    ld a, d                     ; its record: 4 bytes, 4096 to a bank
+    swap a
+    and $0F
+    add E_BK_REC
+    ROMBANK
+    ld a, d
+    and $0F
+    ld h, a
+    ld l, e
+    add hl, hl
+    add hl, hl
+    set 6, h
+    ld a, [hl+]
+    add E_BK_DATA
+    ld b, a
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    ld a, b
+    ROMBANK
+    ; ---- unpack its 80 columns (tools/edgepack.py)
+    ld hl, COLREC
+    ld a, 80
+    ldh [hT2], a
+.ucol
+    ld a, l
+    ld [tRec], a
+    ld a, h
+    ld [tRec + 1], a
+    ld a, [de]
+    inc de
+    bit 7, a
+    jr z, .usame
+    ld b, a                     ; surfaces of its own: rows, split; the surfaces; the rows
+    and 15
+    ld c, a
+    ld [hl+], a
+    ld a, b
+    swap a
+    and 7
+    ld [hl+], a
+    ld b, c
+    inc b
+.us ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .us
+    ld a, l
+    and $E0
+    or 18
+    ld l, a
+    ld a, c
+    or a
+    jr z, .unext
+    ld b, c
+.ur ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .ur
+    jr .unext
+.usame                          ; its left neighbour's surfaces: that record again, then its rows moved
+    ld c, a
+    push de
+    ld d, h
+    ld a, l
+    sub 32
+    ld e, a
+    jr nc, .u1
+    dec d
+.u1 ld a, c
+    ld [hl+], a
+    xor a
+    ld [hl+], a
+    inc e
+    inc e
+    ld b, 30
+.uc ld a, [de]
+    inc e
+    ld [hl+], a
+    dec b
+    jr nz, .uc
+    pop de
+    ld a, c
+    or a
+    jr z, .unext
+    ldh [hT0], a
+    LDHL16 tRec
+    ld a, l
+    add 18
+    ld l, a
+    push hl
+    ld a, c                     ; the rows that could not be given as a nibble follow the nibbles
+    inc a
+    srl a
+    ld l, a
+    ld h, 0
+    add hl, de
+    ld b, h
+    ld c, l
+    pop hl
+    xor a
+    ldh [hT1], a
+.un ldh a, [hT1]
+    xor 1
+    ldh [hT1], a
+    jr z, .lo
+    ld a, [de]
+    swap a
+    jr .nb
+.lo ld a, [de]
+    inc de
+.nb and 15
+    cp 8
+    jr nz, .dl
+    ld a, [bc]
+    inc bc
+    jr .st
+.dl jr c, .pos
+    or $F0
+.pos
+    add [hl]
+.st ld [hl+], a
+    ldh a, [hT0]
+    dec a
+    ldh [hT0], a
+    jr nz, .un
+    ld d, b
+    ld e, c
+.unext
+    LDHL16 tRec
+    ld bc, 32
+    add hl, bc
+    ldh a, [hT2]
+    dec a
+    ldh [hT2], a
+    jp nz, .ucol
+    ret
+
+; ---------------------------------------------------------------- a cell column from its two boundaries
+CellColumn:
+    LDHL16 eL
+    ld a, [hl]
+    ld [eNL], a
+    LDHL16 eR
+    ld a, [hl+]
+    ld [eNR], a
+    ld a, [hl]
+    ld [eSplit], a
+    ; the surfaces they share from the top
+    ld a, [eNL]
+    ld b, a
+    ld a, [eNR]
+    cp b
+    jr nc, .m1
+    ld b, a
+.m1 inc b
+    LDHL16 eL
+    inc l
+    inc l
+    ld d, h
+    ld e, l
+    LDHL16 eR
+    inc l
+    inc l
+    ld c, 0
+.pf ld a, [de]
+    cp [hl]
+    jr nz, .pe
+    inc e
+    inc l
+    inc c
+    dec b
+    jr nz, .pf
+.pe ld a, c
+    ld [eP], a
+    ld a, [eNL]
+    ld b, a
+    ld a, [eNR]
+    cp b
+    jr nz, .diff
+    inc a
+    cp c
+    jr nz, .diff
+    xor a                       ; the same down both: every edge joined
+    ld [eBand], a
+    ld [eQ], a
+    ld a, b
+    ld [eTopN], a
+    ld [eEnd], a
+    jr .lists
+.diff
+    ld a, 1
+    ld [eBand], a
+    ld a, [eNL]                 ; ... and from the bottom, of those left
+    ld b, a
+    ld a, [eNR]
+    cp b
+    jr nc, .m2
+    ld b, a
+.m2 inc b
+    ld a, b
+    sub c
+    ld b, a
+    ld c, 0
+    or a
+    jr z, .se
+    LDHL16 eL
+    ld a, [eNL]
+    add 2
+    add l
+    ld e, a
+    ld d, h
+    LDHL16 eR
+    ld a, [eNR]
+    add 2
+    add l
+    ld l, a
+.sf ld a, [de]
+    cp [hl]
+    jr nz, .se
+    dec e
+    dec l
+    inc c
+    dec b
+    jr nz, .sf
+.se ld a, c
+    ld [eQ], a
+    ld a, [eP]
+    or a
+    jr z, .t0
+    dec a
+.t0 ld [eTopN], a
+    ld b, a
+    ld a, c
+    or a
+    jr z, .b0
+    dec a
+.b0 add b
+    ld [eEnd], a
+.lists
+    ld a, [eTopN]               ; the joined edges above
+    or a
+    jr z, .bots
+    ld b, a
+    ld c, 0
+.tl ld d, c
+    ld e, c
+    push bc
+    call .edge
+    pop bc
+    inc c
+    dec b
+    jr nz, .tl
+.bots                           ; ... and below: counted from the columns' ends
+    ld a, [eEnd]
+    ld hl, eTopN
+    sub [hl]
+    jr z, .band
+    ld b, a
+    ld c, [hl]
+.bl ld a, [eNL]
+    sub b
+    ld d, a
+    ld a, [eNR]
+    sub b
+    ld e, a
+    push bc
+    call .edge
+    pop bc
+    inc c
+    dec b
+    jr nz, .bl
+.band
+    ld a, [eBand]
+    or a
+    jp z, .rows
+    ld a, [eEnd]                ; the rows of the edges that are not joined: the band runs from the first to the last
+    ld hl, eTopN
+    sub [hl]
+    ld c, a
+    ld b, [hl]
+    xor a
+    ld [eB0], a
+    ld [tMax], a
+    ld a, 128
+    ld [eB1], a
+    ld a, 255
+    ld [tMin], a
+    ld a, [eNL]
+    sub c
+    ld d, a
+    ld a, [eNR]
+    sub c
+    ld e, a
+    ld a, b
+    cp d
+    jr nc, .nl
+    LDHL16 eL
+    ld a, l
+    add 18
+    add b
+    ld l, a
+    ld a, [hl]
+    ld [tMin], a
+    LDHL16 eL
+    ld a, l
+    add 17
+    add d
+    ld l, a
+    ld a, [hl]
+    ld [tMax], a
+.nl ld a, b
+    cp e
+    jr nc, .nr
+    LDHL16 eR
+    ld a, l
+    add 18
+    add b
+    ld l, a
+    ld a, [hl]
+    ld hl, tMin
+    cp [hl]
+    jr nc, .x1
+    ld [hl], a
+.x1 LDHL16 eR
+    ld a, l
+    add 17
+    add e
+    ld l, a
+    ld a, [hl]
+    ld hl, tMax
+    cp [hl]
+    jr c, .nr
+    ld [hl], a
+.nr ld a, [tMin]
+    inc a
+    jr z, .rows
+    ld a, [eP]
+    or a
+    jr z, .q1
+    ld a, [tMin]
+    ld [eB0], a
+.q1 ld a, [eQ]
+    or a
+    jr z, .rows
+    ld a, [tMax]
+    ld [eB1], a
+.rows
+    xor a
+    ld [eY0], a
+    ld [eJT], a
+    ld a, [eTopN]
+    ld [eJB], a
+    ld a, [eM]
+    ld [eMap], a
+    ld a, HIGH(wMapT)
+    ld [eMap + 1], a
+.row
+    ld a, [eBand]
+    or a
+    jr z, .top
+    ld a, [eY0]
+    add 8
+    ld b, a
+    ld a, [eB0]
+    cp b
+    jr nc, .top
+    ld a, [eY0]
+    ld b, a
+    ld a, [eB1]
+    cp b
+    jr z, .bot
+    jr c, .bot
+    call BandCell
+    jr .nextrow
+.top
+    xor a
+    ld [tStart], a
+    ld hl, eJT
+    ld a, [eTopN]
+    jr .slope
+.bot
+    ld a, [eTopN]
+    ld [tStart], a
+    ld hl, eJB
+    ld a, [eEnd]
+.slope
+    call SlopeCell
+.nextrow
+    ld hl, eMap
+    ld a, [hl]
+    add 32
+    ld [hl+], a
+    jr nc, .nc
+    inc [hl]
+.nc ld a, [eY0]
+    add 8
+    ld [eY0], a
+    cp 128
+    jp nz, .row
+    ret
+.edge                           ; joined edge c of the list: L's row d and surfaces d, d + 1; R's row e
+    LDHL16 eL
+    ld a, l
+    add 18
+    add d
+    ld l, a
+    ld a, [hl]
+    push af
+    ld a, l
+    sub 16
+    ld l, a
+    ld a, [hl+]
+    ld [tZa], a
+    ld a, [hl]
+    ld [tZb], a
+    LDHL16 eR
+    ld a, l
+    add 18
+    add e
+    ld l, a
+    ld a, [hl]
+    push af
+    ld h, HIGH(eYl)
+    ld a, LOW(eYl)
+    or c
+    ld l, a
+    pop af
+    set 4, l
+    ld [hl], a
+    res 4, l
+    pop af
+    ld [hl], a
+    set 5, l
+    ld a, [tZa]
+    ld [hl], a
+    set 4, l
+    ld a, [tZb]
+    ld [hl], a
+    ret
+
+; joined edge c against the cell row at eY0: d = its tile, a = e = its bank and flips, bit 0: what is above it
+; is colour 1; $FF: the cell is all above it, $FE: all below.  Keeps c
+ELook:
+    ld h, HIGH(eYl)
+    ld a, LOW(eYl)
+    or c
+    ld l, a
+    ld a, [hl]
+    call .ix
+    ld d, a
+    set 4, l
+    ld a, [hl]
+    call .ix
+    add a
+    ld e, a
+    ld a, d
+    rrca
+    rrca
+    and $C0
+    or e
+    ld l, a
+    ld a, d
+    srl a
+    srl a
+    add HIGH(EdgeTab)
+    ld h, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl]
+    ld e, a
+    ret
+.ix add 8                       ; a row -> where in the table: row - eY0 + 8, 0..24
+    ld b, a
+    ld a, [eY0]
+    cp b
+    jr nc, .z0
+    cpl
+    inc a
+    add b
+    cp 25
+    ret c
+    ld a, 24
+    ret
+.z0 xor a
+    ret
+
+; hl = a boundary's record, c = a row -> a = the surface it has there
+At:
+    ld b, [hl]
+    inc l
+    inc l
+    ld d, h
+    ld e, l
+    ld a, l
+    add 16
+    ld l, a
+    inc b
+.l  dec b
+    jr z, .done
+    ld a, c
+    cp [hl]
+    jr c, .done
+    inc l
+    inc e
+    jr .l
+.done
+    ld a, [de]
+    ret
+
+EmitEdge:                       ; d = tile, e = flags, b = the surface above, c = below
+    ld a, b
+    and 3
+    ld b, a
+    ld a, c
+    and 3
+    ld c, a
+    bit 0, e
+    jr z, .ab
+    ld a, b
+    ld b, c
+    ld c, a
+.ab ld a, b
+    add a
+    add a
+    add c
+    add LOW(PairTab)
+    ld l, a
+    ld h, HIGH(PairTab)
+    ld a, e
+    and $F8
+    or [hl]
+    ld e, a
+    LDHL16 eMap
+    ld [hl], d
+    inc h
+    inc h
+    ld [hl], e
+    ret
+
+EmitFill:                       ; a = the surface
+    and 3
+    add SOLID_TILE
+    ld d, a
+    LDHL16 eMap
+    ld [hl], d
+    inc h
+    inc h
+    ld [hl], $0F
+    ret
+
+; a cell where the two boundaries agree: the joined edges of the list from [hl] to before a
+SlopeCell:
+    ld [tEnd], a
+    ld a, l
+    ld [tJs], a
+    ld a, h
+    ld [tJs + 1], a
+.adv
+    LDHL16 tJs
+    ld c, [hl]
+    ld a, [tEnd]
+    cp c
+    jr z, .past
+    call ELook
+    cp $FE
+    jr z, .below
+    cp $FF
+    jr z, .above
+    ld a, d
+    ld [tTile], a
+    ld a, e
+    ld [tFlags], a
+    ld h, HIGH(eZa)
+    ld a, LOW(eZa)
+    or c
+    ld l, a
+    ld a, [hl]
+    ld [tZa], a
+    set 4, l
+    ld a, [hl]
+    ld [tZb], a
+.more                           ; and the edges under it that cross the cell too: the last one's lower surface
+    inc c
+    ld a, [tEnd]
+    cp c
+    jr z, .emit
+    call ELook
+    cp $FF
+    jr z, .emit
+    cp $FE
+    jr z, .more
+    ld h, HIGH(eZb)
+    ld a, LOW(eZb)
+    or c
+    ld l, a
+    ld a, [hl]
+    ld [tZb], a
+    jr .more
+.emit
+    ld a, [tTile]
+    ld d, a
+    ld a, [tFlags]
+    ld e, a
+    ld a, [tZa]
+    ld b, a
+    ld a, [tZb]
+    ld c, a
+    jp EmitEdge
+.below
+    LDHL16 tJs
+    inc [hl]
+    jr .adv
+.above                          ; all above edge c: the surface over it
+    ld h, HIGH(eZa)
+    ld a, LOW(eZa)
+    or c
+    ld l, a
+    ld a, [hl]
+    jp EmitFill
+.past                           ; under every edge of the list: the surface under the last; no list: what L has
+    ld a, [tStart]
+    cp c
+    jr z, .none
+    dec c
+    ld h, HIGH(eZb)
+    ld a, LOW(eZb)
+    or c
+    ld l, a
+    ld a, [hl]
+    jp EmitFill
+.none
+    ld a, [eY0]
+    add 4
+    ld c, a
+    LDHL16 eL
+    call At
+    jp EmitFill
+
+; a cell in the band where the boundaries differ
+BandCell:
+    ld a, [eSplit]              ; the greater part: L's if the wall's end is in the right half
+    cp 2
+    jr nc, .dl
+    LDHL16 eR
+    jr .dd
+.dl LDHL16 eL
+.dd ld a, l
+    ld [eDom], a
+    ld a, h
+    ld [eDom + 1], a
+    ld b, [hl]
+    ld a, l
+    add 18
+    ld l, a
+    ld c, 0
+    ld a, [eY0]
+    ld d, a
+.f  ld a, b                     ; its first row under the cell's top
+    cp c
+    jr z, .nocut
+    ld a, d
+    cp [hl]
+    jr c, .found
+    inc l
+    inc c
+    jr .f
+.found
+    ld a, d
+    add 8
+    ld e, a
+    ld a, [hl]
+    cp e
+    jr nc, .nocut
+    sub d                       ; in the cell: an edge, level
+    add 8
+    ld [tT], a
+    push hl
+    LDHL16 eDom
+    ld a, l
+    add 2
+    add c
+    ld l, a
+    ld a, [hl]
+    ld [tZa], a
+    pop hl
+.lc inc c                       ; under the last of its rows in the cell
+    ld a, b
+    cp c
+    jr z, .le
+    inc l
+    ld a, [hl]
+    cp e
+    jr c, .lc
+.le LDHL16 eDom
+    ld a, l
+    add 2
+    add c
+    ld l, a
+    ld c, [hl]
+    ld a, [tT]
+    ld d, a
+    add a
+    ld e, a
+    ld a, d
+    rrca
+    rrca
+    and $C0
+    or e
+    ld l, a
+    ld a, d
+    srl a
+    srl a
+    add HIGH(EdgeTab)
+    ld h, a
+    ld a, [hl+]
+    ld d, a
+    ld e, [hl]
+    ld a, [tZa]
+    ld b, a
+    jp EmitEdge
+.nocut                          ; no edge: what each boundary has at the cell's middle, an upright line between
+    ld a, [eY0]
+    add 4
+    ld c, a
+    LDHL16 eL
+    call At
+    ld [tZa], a
+    ld a, [eY0]
+    add 4
+    ld c, a
+    LDHL16 eR
+    call At
+    ld c, a
+    ld a, [tZa]
+    ld b, a
+    ld a, [eSplit]
+    or a
+    jr nz, .s1
+    ld a, c
+    jp EmitFill
+.s1 cp 4
+    jr z, .fa
+    ld a, b
+    cp c
+    jr z, .fa
+    ld a, b
+    and 3
+    ld d, a
+    add a
+    add d
+    ld d, a
+    ld a, c
+    and 3
+    add d
+    ld d, a
+    add a
+    add d
+    ld d, a
+    ld a, [eSplit]
+    add d
+    add VLINE_TILE - 1
+    ld d, a
+    LDHL16 eMap
+    ld [hl], d
+    inc h
+    inc h
+    ld [hl], $0F
+    ret
+.fa ld a, b
+    jp EmitFill
+
+; hl = heading in pixels -> hAngle (0 east, counter-clockwise, 65536 a turn): -(102.5 * heading)
+HeadAngle::
+    di
+    LDHL16 wHead
+    ei
+    ld d, h
+    ld e, l
+    add hl, hl
+    ld b, h
+    ld c, l
+    add hl, hl
+    add hl, bc
+    ld b, h
+    ld c, l                     ; 6 x
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, bc                  ; 102 x
+    srl d
+    rr e
+    add hl, de
+    xor a
+    sub l
+    ldh [hAngle], a
+    ld a, 0
+    sbc h
+    ldh [hAngle + 1], a
+    ret
+
+
+; bc = v >= 1 -> hl = 256 log2 v.  The table's bank is set.  Uses a, d
+Ilog:
+    ld d, 0
+.n  ld a, b
+    cp 4
+    jr c, .t
+    srl b
+    rr c
+    inc d
+    jr .n
+.t  ld h, b
+    ld l, c
+    add hl, hl
+    set 6, h
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, h
+    add d
+    ld h, a
+    ret
+
+
+; bc, de = a point from the player (x, y) -> bc = its angle, hl = 256 log2 of how far it is.
+; Leaves the tables' bank set
+Polar::
+    ld a, HY_BK_TAB
+    ROMBANK
+    xor a
+    ldh [hT0], a                ; bit 0: dx < 0, bit 1: dy < 0, bit 2: |dy| > |dx|
+    bit 7, b
+    jr z, .px
+    NEG_BC
+    ld a, 1
+    ldh [hT0], a
+.px bit 7, d
+    jr z, .py
+    NEG_DE
+    ldh a, [hT0]
+    or 2
+    ldh [hT0], a
+.py ld a, c
+    sub e
+    ld a, b
+    sbc d
+    jr nc, .ns
+    ld h, b
+    ld l, c
+    ld b, d
+    ld c, e
+    ld d, h
+    ld e, l
+    ldh a, [hT0]
+    or 4
+    ldh [hT0], a
+.ns ld a, d                     ; bc the greater, de the lesser
+    or e
+    jr z, .zero
+    push de
+    call Ilog
+    pop bc
+    push hl
+    call Ilog
+    pop de
+    push de
+    ld a, e
+    sub l
+    ld l, a
+    ld a, d
+    sbc h
+    ld h, a
+    cp 10
+    jr c, .ok
+    ld hl, 2559
+.ok ld bc, AtanTab
+    add hl, bc
+    ld c, [hl]
+    ld b, 0
+    ld h, b                     ; along the ray it is the greater / cos of that angle
+    ld l, c
+    add hl, hl
+    ld de, LcosTab
+    add hl, de
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    pop de
+    ld a, e
+    sub l
+    ld l, a
+    ld a, d
+    sbc h
+    ld h, a
+    jr .oct
+.zero
+    ld hl, 0
+    ld a, b
+    or c
+    jr z, .z1
+    call Ilog
+.z1 ld bc, 0
+.oct
+    ldh a, [hT0]
+    bit 2, a
+    jr z, .o1
+    ld a, LOW(320)
+    sub c
+    ld c, a
+    ld a, HIGH(320)
+    sbc b
+    ld b, a
+.o1 ldh a, [hT0]
+    bit 0, a
+    jr z, .o2
+    ld a, LOW(640)
+    sub c
+    ld c, a
+    ld a, HIGH(640)
+    sbc b
+    ld b, a
+.o2 ldh a, [hT0]
+    bit 1, a
+    ret nz
+    ld a, b                     ; y up on the map, the strip clockwise: 1280 - a, 0 staying 0
+    or c
+    ret z
+    ld a, LOW(1280)
+    sub c
+    ld c, a
+    ld a, HIGH(1280)
+    sbc b
+    ld b, a
+    ret
+
+
+; signed: flags of hl - de (carry: hl < de)
+CmpS:
+    ld a, d
+    xor $80
+    ld b, a
+    ld a, h
+    xor $80
+    cp b
+    ret nz
+    ld a, l
+    cp e
+    ret
+
+
+SECTION "pairtab", ROM0, ALIGN[4]
+PairTab:                        ; colour 0's fill * 4 + colour 1's -> the palette with that pair
+    INCBIN "build/hy_pair.bin"

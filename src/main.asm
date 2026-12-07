@@ -1152,7 +1152,7 @@ Move:
 INCLUDE "src/math.asm"
 INCLUDE "src/render.asm"
 INCLUDE "src/collide.asm"
-INCLUDE "src/near.asm"
+INCLUDE "src/edges.asm"
 INCLUDE "src/things.asm"
 INCLUDE "src/game.asm"
 
