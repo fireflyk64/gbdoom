@@ -1,12 +1,17 @@
 """The data of a ROM that draws from stored panoramas (edgepack.py, edgeview.py): a place every G units, each
 packed on its own, and for every point of that grid which place a player there is shown."""
 import os, pickle, hashlib, struct
-import panolab, edgepack, edgeview
+import collections
+import numpy as np
+import panolab, edgepack, edgeview, colours
 from panoedge import columns
 
 G, W = 22, 20
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
 REACH = 1400                    # a door further than this from a place is not looked for in it
+BLK = 4                         # colours: one set of palettes for a block of BLK x BLK points of the grid
+SOLID_TILE, VLINE_TILE = 76, 83
+SLOT = (0, 1, 3)                # a palette's three colours are its indices 0, 1, 3 (2 is black: the outlines)
 
 
 def door_sectors(lv):
@@ -89,6 +94,82 @@ class Data:
     def door_bits(self, i):
         return sum(1 << d for d, _ in self.patches.get(i, []))
 
+    # ---- colours: for each block of the grid, eight palettes chosen for the places its points show
+    # (tools/colours.py), and the tables a cell's palette and tile are looked up in:
+    #   LOCAL[32]    the level's colour -> one of the block's 16
+    #   FILL[16]     a colour -> palette | slot << 3
+    #   EDGE[256]    colour 0 * 16 + colour 1 -> the palette with (or nearest) that pair in indices 0 and 1
+    #   UP[256]      left * 16 + right -> palette | left's slot << 3 | right's slot << 5
+    #   PAL[64]      the eight palettes as the hardware takes them
+    def colour_tables(self, cache='build'):
+        if hasattr(self, 'blocks'):
+            return self.blocks
+        lv = self.lv
+        h = hashlib.sha1(pickle.dumps((self.places, self.grid, [bytes(p) for p in self.packed], lv.colors, BLK, 1))).hexdigest()[:16]
+        path = os.path.join(cache, f'ecol_{h}.pickle')
+        if os.path.exists(path):
+            self.blocks = pickle.load(open(path, 'rb'))
+            return self.blocks
+        rgb = np.array([[c * 255 // 31 for c in t] for t in lv.colors] + [(0, 0, 0)] * (64 - len(lv.colors)), dtype=np.int64)
+        dist = lambda x, y: int(((rgb[x] - rgb[y]) ** 2).sum())
+        dem = {}
+
+        def demand(i):
+            if i not in dem:
+                cols, splits = edgepack.unpack(self.packed[i])
+                dem[i] = colours.demands([edgeview.cell_column(cols[c], cols[(c + 1) % 80], splits[(c + 1) % 80], full=True) for c in range(80)])
+            return dem[i]
+        self.blocks = {}
+        for bj in range((self.nby + BLK - 1) // BLK):
+            for bi in range(256 // BLK):
+                ps = {self.grid[j * 256 + i] for j in range(bj * BLK, min(bj * BLK + BLK, self.nby)) for i in range(bi * BLK, bi * BLK + BLK)} - {0xFFFF}
+                if not ps:
+                    continue
+                d = collections.Counter()
+                for i in ps:
+                    d.update(demand(i))
+                pals = [[0 if c is None else c for c in p] for p in colours.choose(d)]
+                use = collections.Counter()
+                for k, n in d.items():
+                    for c in k[1:]:
+                        use[c] += n
+                mine = [c for c, _ in use.most_common(16)]
+                mine += [mine[0]] * (16 - len(mine))
+                local = bytes(min(range(16), key=lambda l: (dist(c, mine[l]), l)) for c in range(32))
+                fill = bytes((lambda b: b[1] | b[2] << 3)(min((dist(c, p[s]), pi, s) for pi, p in enumerate(pals) for s in range(3))) for c in mine)
+                edge = bytes(min((dist(a, p[0]) + dist(b, p[1]), pi) for pi, p in enumerate(pals))[1] for a in mine for b in mine)
+                up = bytes((lambda b: b[1] | b[2] << 3 | b[3] << 5)(min((dist(a, p[s]) + dist(b, p[t]), pi, s, t) for pi, p in enumerate(pals)
+                                                                         for s in range(3) for t in range(3))) for a in mine for b in mine)
+                hw = bytearray()
+                for p in pals:
+                    for c in (p[0], p[1], None, p[2]):
+                        r, g, b = lv.colors[c] if c is not None else (0, 0, 0)
+                        hw += struct.pack('<H', r | g << 5 | b << 10)
+                self.blocks[bi, bj] = local + fill + edge + up + bytes(hw)
+        pickle.dump(self.blocks, open(path, 'wb'))
+        return self.blocks
+
+    def block_of(self, x, y, last=None):
+        """the block whose palettes a player at (x, y) is shown in (`last` where the grid is empty)"""
+        i = (x - self.gx0 + G // 2) // G; j = (y - self.gy0 + G // 2) // G
+        k = (i // BLK, j // BLK)
+        return k if k in self.colour_tables() else last
+
+    def enc(self, c, block):
+        """a cell with its surfaces (edgeview's full cells) -> (tile number, attributes) in the block's palettes"""
+        T = self.colour_tables()[block]
+        local, fill, edge, up = T[:32], T[32:48], T[48:304], T[304:560]
+        if c[0] == 'S':
+            f = fill[local[c[1] >> 2]]
+            return (SOLID_TILE + SLOT[f >> 3], 8 | f & 7)
+        if c[0] == 'E':
+            t, fx, fy, a1 = c[1]
+            la, lb = local[c[2] >> 2], local[c[3] >> 2]
+            c0, c1 = (lb, la) if a1 else (la, lb)
+            return (t & 255, (t >> 8) << 3 | fx << 5 | fy << 6 | edge[c0 * 16 + c1])
+        v = up[local[c[2] >> 2] * 16 + local[c[3] >> 2]]
+        return (VLINE_TILE + ((v >> 3 & 3) * 3 + (v >> 5 & 3)) * 3 + c[1] - 1, 8 | v & 7)
+
     def place_of(self, x, y, last=None):
         """the place the ROM shows a player at (x, y): its index, or `last` where the grid has none"""
         i = (x - self.gx0 + G // 2) // G; j = (y - self.gy0 + G // 2) // G
@@ -132,7 +213,7 @@ class Data:
         nearest place"""
         a, b, m = self.between(x, y, last)
         cols, splits = self.blended(a, b, m)
-        return [edgeview.cell_column(cols[(c0 + k) % 80], cols[(c0 + k + 1) % 80], splits[(c0 + k + 1) % 80]) for k in range(W)], a
+        return [edgeview.cell_column(cols[(c0 + k) % 80], cols[(c0 + k + 1) % 80], splits[(c0 + k + 1) % 80], full=True) for k in range(W)], a
 
     def cells(self, place, c0):
         """the W cell columns from strip cell c0 on, as the ROM is to draw them"""

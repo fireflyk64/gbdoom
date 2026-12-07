@@ -130,7 +130,9 @@ def main():
     # the other tiles, in VRAM after the fills: lines at a cell's right, bottom, both; upright lines; the junctions
     J = junction.learn(lv, Renderer(lv), pvsmod.compute(lv))
     blank = [[0] * 8] * 8
-    w('extra.bin', b''.join(atlas.bytes_of(p) for p in cells.BORDERS[1:] + cells.VLINES + J[0] + [blank] * (junction.NTILES - len(J[0]))))
+    vl = [[[2 if x == 2 * n - 1 else (0, 1, 3)[a] if x < 2 * n else (0, 1, 3)[b] for x in range(8)] for y in range(8)]
+          for a in range(3) for b in range(3) for n in (1, 2, 3)]       # upright lines: fills are indices 0, 1, 3; the line 2
+    w('extra.bin', b''.join(atlas.bytes_of(p) for p in cells.BORDERS[1:] + vl + J[0] + [blank] * (junction.NTILES - len(J[0]))))
     t1, t2, tab = lookup4_tables(atlas.build4(lookup))
     w('l4t1.bin', t1); w('l4t2.bin', t2); w('l4.bin', tab)
     w('sin.bin', b''.join(struct.pack('<H', round(256 * math.sin(2 * math.pi * i / 1024))) for i in range(257)))
@@ -242,6 +244,27 @@ def main():
     inc.append(f'DEF HY_LK EQU {hybrid.LK}')
     inc.append(f'DEF HY_HEAD0 EQU {(-lv.start[2] * 640 // 360) % 640}')
     assert len(lv.vertexes) <= 1024, 'more vertexes than the angle cache holds'
+    # colours: the blocks' palettes and tables (tools/edata.py): a table of where each block's 624 bytes are
+    # (4 bytes a block, 64 blocks a row: bank less the first, address; address 0: no such block), then the records
+    CT = ED.colour_tables()
+    nrow = (ED.nby + edata.BLK - 1) // edata.BLK
+    tab = bytearray(nrow * 256); cb = [bytearray()]
+    for (bi, bj), rec in sorted(CT.items()):
+        assert len(rec) == 624
+        if len(cb[-1]) + 624 > 16384:
+            cb.append(bytearray())
+        struct.pack_into('<BH', tab, bj * 256 + bi * 4, len(cb) - 1, 0x4000 + len(cb[-1]))
+        cb[-1] += rec
+    assert len(tab) <= 16384
+    w('e_blk.bin', tab)
+    asm.append(f'SECTION "e_blk", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_blk.bin"')
+    inc.append(f'DEF E_BK_BLK EQU {bank}')
+    bank += 1
+    inc.append(f'DEF E_BK_BLKD EQU {bank}')
+    for i, data in enumerate(cb):
+        w(f'e_blkd{i}.bin', data)
+        asm.append(f'SECTION "e_blkd{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_blkd{i}.bin"')
+        bank += 1
     # the places, last in the ROM (only their banks may be past 255).  Each has 8 bytes: bank low, bank high |
     # a bit for each door it sees (bits 1..7), address; then the bank (low, high) and address of its patches for
     # those doors when open (address 0: none)

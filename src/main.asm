@@ -442,7 +442,7 @@ Start:
     dec hl
     dec hl
     dec hl
-    ld a, SOLID_TILE + 3
+    ld a, SOLID_TILE + 2        ; (index 2: black in every palette)
     REPT 4
     ld [hl+], a
     ENDR
@@ -753,6 +753,22 @@ ENDC
     ld a, [wHead]
     sub 64                      ; the view is the screen's left 128 pixels
     ldh [rSCX], a
+    ld hl, wPalRAM              ; the view's palettes when the block of the map changed; else the last one,
+    ld a, [wPalDirty]           ;   which the bar's line borrows
+    or a
+    ld b, 64
+    ld a, $80
+    jr nz, .pl
+    ld hl, wPalRAM + 56
+    ld b, 8
+    ld a, $80 | 56
+.pl ldh [rBCPS], a
+.pw ld a, [hl+]
+    ldh [rBCPD], a
+    dec b
+    jr nz, .pw
+    xor a
+    ld [wPalDirty], a
     call SpritesVBlank
     call HudStats
     ld a, [wDLCur]

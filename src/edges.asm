@@ -6,6 +6,8 @@
 DEF BUF0        EQU $A000       ; cart RAM: two places unpacked: 80 columns each, 32 bytes a column: rows, split,
 DEF BUF1        EQU $AA00       ;   surfaces (16), rows (14)
 DEF MREC        EQU $B400       ; ... and the columns the view is made from: A's, mixed with B's
+DEF CEDGE       EQU $BE00       ; the block's colours: colour 0 * 16 + colour 1 -> the palette for an edge;
+DEF CUP         EQU $BF00       ;   left * 16 + right -> palette | slots, for an upright line
 DEF NWIN        EQU 20          ; cells drawn: the 16 or 17 seen and a margin to turn into
 DEF LcosTab     EQU $4800
 DEF ExpTab      EQU $5200
@@ -38,7 +40,9 @@ eAv: db                         ;   B: the next place along the way he is off A 
 eB: dw                          ;   how far he is from A to B, in sixteenths (0..8)
 eBv: db
 eMix: db
-eLastSt: ds 7                   ; ... as they were when the window was last made
+eBi: db                         ;   the block of the grid he is in: its palettes and colour tables are loaded
+eBj: db
+eLastSt: ds 9                   ; ... as they were when the window was last made
 eSlot: ds 6                     ; the two buffers: the place in each (2), its doors open
 eSa: db                         ; the buffers A and B are in
 eSb: db
@@ -89,6 +93,12 @@ tMin: db
 tMax: db
 tT: db
 tRec: dw
+
+SECTION "ctab", WRAM0, ALIGN[6]
+cLocal: ds 32                   ; the block's colours: a level colour -> one of its 16,
+cFill: ds 16                    ;   one of its 16 -> palette | slot << 3 (a slot is palette index 0, 1 or 3)
+wPalRAM:: ds 64                 ;   and its eight palettes, for VBlank to load
+wPalDirty:: db
 
 SECTION "eedges", WRAM0, ALIGN[6]
 eYl: ds 16                      ; the joined edges: row at the left boundary, at the right,
@@ -328,6 +338,7 @@ Places:
     ld [wPlace], a
     ld a, d
     ld [wPlace + 1], a
+    call Block
     xor a
     ld [eMix], a
     ld a, [eOx]
@@ -472,7 +483,7 @@ Places:
 .changed                        ; other than last time?  Then the whole window again
     ld hl, wPlace
     ld de, eLastSt
-    ld b, 7
+    ld b, 9
     ld c, 0
 .cmp
     ld a, [de]
@@ -513,6 +524,70 @@ Places:
     ret z
     cpl
     inc a
+    ret
+
+; the block of the grid the player is in: if it is another (and has colours), its tables and palettes
+Block:
+    ld a, [eGi]
+    srl a
+    srl a
+    ld b, a
+    ld a, [eGj]
+    srl a
+    srl a
+    ld c, a
+    ld hl, eBi
+    ld a, [hl+]
+    cp b
+    jr nz, .new
+    ld a, [hl]
+    cp c
+    ret z
+.new
+    ld a, E_BK_BLK
+    ROMBANK
+    ld a, c
+    add $40
+    ld h, a
+    ld a, b
+    add a
+    add a
+    ld l, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl]
+    ld h, a
+    ld l, e
+    or e
+    ret z                       ; no such block: the last one's colours stay
+    ld a, b
+    ld [eBi], a
+    ld a, c
+    ld [eBj], a
+    ld a, d
+    add E_BK_BLKD
+    ROMBANK
+    ld de, cLocal               ; a level colour -> one of the block's 16; a colour -> palette | slot << 3
+    ld b, 48
+    call .cp
+    ld de, CEDGE                ; colour 0 * 16 + colour 1 -> palette; left * 16 + right -> palette, slots
+    ld b, 0
+    call .cp
+    ld b, 0
+    call .cp
+    ld de, wPalRAM
+    ld b, 64
+    call .cp
+    ld a, 1
+    ld [wPalDirty], a
+    ret
+.cp ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .cp
     ret
 
 GridAt:                         ; b, c = a point of the grid -> de = the place it shows ($FFFF: none)
@@ -704,7 +779,7 @@ MixTab:                         ; how far off the grid's point (0..11) -> sixtee
 EdgesInit::
     ld a, $FF
     ld hl, wPlace
-    ld b, 7 + 7 + 6
+    ld b, 9 + 9 + 6
 .i  ld [hl+], a
     dec b
     jr nz, .i
@@ -1448,15 +1523,16 @@ ELook:
 
 ; a = a surface, b = how many cell rows from the one at eMap are all it
 FillRows:
-    and 3
-    add SOLID_TILE
-    ld c, a
+    push bc
+    call FillOf
+    pop bc
+    ld c, d
     LDHL16 eMap
     ld d, b
 .f  ld [hl], c
     inc h
     inc h
-    ld [hl], $0F
+    ld [hl], e
     dec h
     dec h
     ld a, l
@@ -1506,12 +1582,23 @@ At:
     ld a, [de]
     ret
 
+; a = a surface -> a = its colour among the block's 16; h = the tables' page.  Uses l
+Local:
+    rrca
+    rrca
+    and $1F
+    or LOW(cLocal)
+    ld l, a
+    ld h, HIGH(cLocal)
+    ld a, [hl]
+    ret
+
 EmitEdge:                       ; d = tile, e = flags, b = the surface above, c = below
     ld a, b
-    and 3
+    call Local
     ld b, a
     ld a, c
-    and 3
+    call Local
     ld c, a
     bit 0, e
     jr z, .ab
@@ -1519,12 +1606,10 @@ EmitEdge:                       ; d = tile, e = flags, b = the surface above, c 
     ld b, c
     ld c, a
 .ab ld a, b
-    add a
-    add a
-    add c
-    add LOW(PairTab)
+    swap a
+    or c
     ld l, a
-    ld h, HIGH(PairTab)
+    ld h, HIGH(CEDGE)
     ld a, e
     and $F8
     or [hl]
@@ -1536,15 +1621,35 @@ EmitEdge:                       ; d = tile, e = flags, b = the surface above, c 
     ld [hl], e
     ret
 
-EmitFill:                       ; a = the surface
-    and 3
-    add SOLID_TILE
+; a = a surface -> d = the tile that is all its colour, e = its attributes
+FillOf:
+    call Local
+    or LOW(cFill)
+    ld l, a
+    ld a, [hl]
     ld d, a
+    and 7
+    or 8
+    ld e, a
+    ld a, d
+    rrca
+    rrca
+    rrca
+    and 3
+    cp 2
+    jr nz, .s
+    inc a
+.s  add SOLID_TILE
+    ld d, a
+    ret
+
+EmitFill:                       ; a = the surface
+    call FillOf
     LDHL16 eMap
     ld [hl], d
     inc h
     inc h
-    ld [hl], $0F
+    ld [hl], e
     ret
 
 ; a cell where the two boundaries agree: the joined edges of the list from [hl] to before a
@@ -1762,28 +1867,49 @@ BandCell:
     ld a, b
     cp c
     jr z, .fa
-    ld a, b
-    and 3
-    ld d, a
-    add a
-    add d
-    ld d, a
+    ld a, b                     ; an upright line: the palette with both colours, and where in it each is
+    call Local
+    ld b, a
     ld a, c
+    call Local
+    ld c, a
+    ld a, b
+    swap a
+    or c
+    ld l, a
+    ld h, HIGH(CUP)
+    ld e, [hl]
+    ld a, e
+    and 7
+    or 8
+    ld d, a
+    ld a, e
+    rrca
+    rrca
+    rrca
     and 3
-    add d
-    ld d, a
+    ld b, a
     add a
-    add d
-    ld d, a
+    add b
+    ld b, a
+    ld a, e
+    swap a
+    rrca
+    and 3
+    add b
+    ld b, a
+    add a
+    add b
+    ld b, a
     ld a, [eSplit]
-    add d
+    add b
     add VLINE_TILE - 1
-    ld d, a
+    ld e, a
     LDHL16 eMap
+    ld [hl], e
+    inc h
+    inc h
     ld [hl], d
-    inc h
-    inc h
-    ld [hl], $0F
     ret
 .fa ld a, b
     jp EmitFill

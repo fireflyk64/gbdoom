@@ -18,8 +18,7 @@ D-pad: turn and walk. The number at the bottom right is how many 60ths of a seco
 ## How a frame is made
 
 The picture is a strip of the cylinder round the player: 640 pixels a turn, 8-pixel cells, 80 cells a turn,
-in four colours (white floors and ceilings, two greys for walls, black outlines). The view is the screen's
-left 128 pixels.
+flat surfaces in the level's colours with black outlines. The view is the screen's left 128 pixels.
 
 - **The build** (`tools/pano.py`, `tools/panoedge.py`, `tools/edgepack.py`, `tools/edata.py`) makes, for a
   place every 22 units of the level, the whole turn seen from it, and keeps it as edges: at each of the 80
@@ -34,6 +33,10 @@ left 128 pixels.
 - **Between places** the view is mixed: the columns are the nearest place's, and where the next place along the
   way the player is off it has the same surfaces in a column, its rows are moved toward that place's by how
   far he is between them. Walls grow and slide as he walks; the window is remade each time that changes.
+- **Colours** (`tools/colours.py`, `tools/edata.py`): a palette is three colours and black. For each block of
+  4 x 4 points of the places' grid the build chooses the eight palettes that serve the cells of the places
+  shown there best (about 92% of cells get their own colours; the rest the nearest), with tables from a
+  cell's surfaces to its palette and tile. The ROM loads them when the player comes into the block.
 - **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`; only
   the columns that come into the window are made.
 - The map is double buffered and swapped in VBlank. Nothing is done per scan line but the bar's split.

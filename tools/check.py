@@ -32,18 +32,19 @@ def main():
     if out.returncode:
         print(out.stderr); sys.exit(1)
     info = [json.loads(l) for l in out.stdout.splitlines() if l.startswith('{')]
-    bad = 0; tot = 0; place = None; worst = 0
+    bad = 0; tot = 0; place = None; worst = 0; block = None
     for i, (x, y, h) in enumerate(vs):
         c0 = ((h + 1204) >> 3) % 160
         cols, place = D.cells_at(x, y, c0 % 80, place)
+        block = D.block_of(x, y, block)
         ram = open(f'{OUT}/v{i}.map', 'rb').read()
         wrong = []
         for k in range(edata.W):
             m = (c0 + k) & 31
             for cy in range(16):
                 got = (ram[cy * 32 + m], ram[0x200 + cy * 32 + m])
-                if got != hydata.enc(cols[k][cy], None):
-                    wrong.append((k, cy, got, cols[k][cy], hydata.enc(cols[k][cy], None)))
+                if got != D.enc(cols[k][cy], block):
+                    wrong.append((k, cy, got, cols[k][cy], D.enc(cols[k][cy], block)))
         ok = not wrong and info[i]['place'] == place and info[i]['c0'] == c0
         bad += not ok; tot += info[i]['draw']; worst = max(worst, info[i]['draw'])
         print(f"view {i} ({x},{y},{h}): {'ok' if ok else 'DIFFERENT'}  cells wrong {len(wrong)}  {info[i]['draw']:.2f} VBlanks  "
