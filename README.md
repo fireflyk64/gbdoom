@@ -47,19 +47,24 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
 ## Where it stands
 
 - E1M1: 40 of 40 test views identical to the reference.
-- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A new picture after a step takes
-  4.5 VBlanks on average over the test views and 8.7 at worst (the renderer before this: 12.7 and 19);
-  walking through E1M1 shows 12 to 20 pictures a second. The aim is 30.
+- Speed (binjgb, Game Boy Color at double speed): turning is 60 a second, and only the columns that come
+  into the window are drawn for it. A whole window after a step takes 4.4 VBlanks on average over the test
+  views and 8.4 at worst (the renderer before the hybrid: 12.7 and 19). While the player walks, the window
+  is redrawn in halves by turns, a half every 2 to 4 VBlanks in most of E1M1 (15 to 29 a second; the start
+  room is the slowest, about 6 VBlanks a half); when nothing changes nothing is drawn. The aim is 30 whole
+  pictures a second.
 - The far panoramas of E1M1 are 908 places, about 1 MB; the ROM is 2 MB.
 - Not tried on hardware.
 
 ## Next
 
-- Speed: the near renderer is correct but written plainly (variables in memory, a call per cell). To do: its
-  inner loops in registers, the per-wall setup (now about a third of the time), drawing only the columns that
-  changed when the player only turns.
+- Speed: `tools/pcprof.cjs` (samples the program counter) shows no hot spot: an average view considers 48
+  walls, draws 14, and walks 54 wall cell-columns for a 24-column window, at about 2,900 cycles each all told.
+  To do: the per-column bookkeeping cut down (one table giving all of an edge's cells for a column; the
+  walls' zones worked out at build time for sectors that never move); edge rows at every other cell boundary.
 - Look: thin things (two edges in one cell) come out as a line; an edge exactly on a cell boundary loses its
-  outline; the far panorama is held still between places (sliding and stretching it with the scroll registers
+  outline; while walking the two halves of the window are of different moments, which shows as a seam down
+  the middle; the far panorama is held still between places (sliding and stretching it with the scroll registers
   would move the near walls too).
 - The game: doors and lifts (near ones are already drawn from the sectors' live heights; far ones are in the
   stored panoramas), things as sprites, the status bar, the weapon, sound.

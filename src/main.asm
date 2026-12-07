@@ -925,6 +925,13 @@ Main:
     ld a, 1
     ld [wPhase], a
     call RenderHybrid
+    ld a, [nDrew]
+    or a
+    jr nz, .drew
+    ld [wPhase], a              ; nothing changed: nothing to show
+    halt
+    jp Main
+.drew
     ld a, 6
     ld [wPhase], a
 .wq ld a, [wPresent]

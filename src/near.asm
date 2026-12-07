@@ -75,6 +75,15 @@ nZi: db
 nJ: db
 nBase: db
 nM: db
+nKa: db                         ; the cell columns of the window being drawn this time: from, to before
+nKb: db
+nNewPlace: db
+nDelta: db
+nLastC0: db
+nLastPos: ds 4
+nStale: db                      ; halves of the window not drawn since the player last stepped: 1 left, 2 right
+nHalf: db
+nDrew:: db
 nOpen: db                       ; columns of the window not yet closed
 nValid: db
 nDone: ds 32                    ; per map column: all its cells are closed
@@ -171,7 +180,123 @@ RenderHybrid::
     ldh [rSVBK], a
     ld a, 7
     ld [wPhase], a
+    xor a
+    ld [nNewPlace], a
     call PlaceFar
+    ; what to draw: the columns that came into the window if the player only turned; half of the window, the
+    ; halves by turns, when he stepped or the far picture changed; all of it if both (or a view is being
+    ; checked); nothing if nothing changed
+    ld a, [nC0]
+    ld hl, nLastC0
+    ld b, [hl]
+    ld [hl], a
+    sub b
+    jr nc, .d1
+    add 160
+.d1 ld [nDelta], a              ; how many cells the window moved along the strip
+    ld hl, nLastPos
+    ld c, LOW(hPX)
+    ld d, 0
+    REPT 2
+    ldh a, [c]
+    cp [hl]
+    jr z, @ + 3
+    inc d
+    ld [hl+], a
+    inc c
+    ENDR
+    inc c                       ; (hPYf lies between)
+    REPT 2
+    ldh a, [c]
+    cp [hl]
+    jr z, @ + 3
+    inc d
+    ld [hl+], a
+    inc c
+    ENDR
+    ld a, [nNewPlace]
+    or d
+    jr z, .still
+    ld a, 3                     ; he stepped, or the far picture is another: both halves are old
+    ld [nStale], a
+.still
+    ld a, [wTest]
+    or a
+    jr nz, .full
+    ld a, [nDelta]
+    or a
+    jr z, .same
+    ld b, a                     ; the window moved: if that is all, only the columns that came into it
+    ld a, [nStale]
+    or a
+    jr nz, .full
+    ld a, b
+    cp NWIN
+    jr nc, .fromleft
+    ld a, NWIN
+    sub b
+    ld [nKa], a
+    ld a, NWIN
+    ld [nKb], a
+    jr .wn
+.fromleft
+    ld a, 160
+    sub b
+    cp NWIN
+    jr nc, .full
+    ld [nKb], a
+    xor a
+    ld [nKa], a
+    jr .wn
+.same
+    ld a, [nStale]
+    or a
+    jr nz, .half
+    ld [nDrew], a               ; nothing to do
+    ret
+.half
+    ld a, [nHalf]
+    xor 1
+    ld b, a
+    inc a
+    ld c, a                     ; its bit: 1 the left half, 2 the right
+    ld a, [nStale]
+    and c
+    jr nz, .gh
+    ld a, b                     ; that one is fresh: the other
+    xor 1
+    ld b, a
+    inc a
+    ld c, a
+.gh ld a, b
+    ld [nHalf], a
+    ld a, c
+    cpl
+    ld c, a
+    ld a, [nStale]
+    and c
+    ld [nStale], a
+    ld a, b
+    or a
+    jr nz, .rh
+    xor a
+    ld [nKa], a
+    ld a, NWIN / 2
+    ld [nKb], a
+    jr .wn
+.rh ld a, NWIN / 2
+    ld [nKa], a
+    ld a, NWIN
+    ld [nKb], a
+    jr .wn
+.full
+    xor a
+    ld [nKa], a
+    ld [nStale], a
+    ld a, NWIN
+    ld [nKb], a
+.wn ld a, 1
+    ld [nDrew], a
     ld a, 8
     ld [wPhase], a
     call CopyFar
@@ -191,7 +316,10 @@ RenderHybrid::
 .cb ld [hl+], a
     dec b
     jr nz, .cb
-    ld a, NWIN
+    ld a, [nKa]
+    ld b, a
+    ld a, [nKb]
+    sub b
     ld [nOpen], a
     xor a
     ld hl, STATE
@@ -460,6 +588,8 @@ PlaceFar:
     cp d
     ret z
 .load
+    ld a, 1
+    ld [nNewPlace], a
     ld hl, wPlace
     ld a, e
     ld [hl+], a
@@ -557,21 +687,30 @@ PlaceFar:
 
 ; the window's cells of the panorama into the map
 CopyFar:
+    ld a, [nKa]
+    ld b, a
     ld a, [nC0]
+    add b
     and 31
     ld e, a
     ld d, HIGH(wMapT)
+    ld a, [nKb]
+    sub b
+    ld c, a                     ; cells a row
     ld a, 32
     sub e
-    cp NWIN
+    cp c
     jr c, .n1
-    ld a, NWIN
+    ld a, c
 .n1 ldh [hRt], a                ; cells before the map's row wraps
     ld b, a
-    ld a, NWIN
+    ld a, c
     sub b
     ldh [hRb], a
+    ld a, [nKa]
+    ld b, a
     ld a, [nCx]
+    add b
     ld l, a
     ld h, HIGH(FAR_T)
     ld c, 16
@@ -902,10 +1041,25 @@ NearSeg:                        ; hl = seg
     jr c, .cb
 .c96
     ld a, 4 * NWIN
-.cb ld [nCb], a
-    ld b, a
-    ld a, [nCa]
+.cb ld b, a                     ; and no further than the part of the window being drawn
+    ld a, [nKb]
+    add a
+    add a
     cp b
+    jr nc, .k1
+    ld b, a
+.k1 ld a, b
+    ld [nCb], a
+    ld a, [nKa]
+    add a
+    add a
+    ld c, a
+    ld a, [nCa]
+    cp c
+    jr nc, .k2
+    ld a, c
+    ld [nCa], a
+.k2 cp b
     ret nc
     srl a                       ; is any of its cell columns still open?
     srl a
@@ -2856,7 +3010,7 @@ SettleCell:
 Settle:
     ld a, 4
     ld [wPhase], a
-    xor a
+    ld a, [nKa]
     ld [nK], a
 .col
     ld a, [nC0]
@@ -2943,9 +3097,9 @@ Settle:
     jr nz, .cell
     ld hl, nK
     inc [hl]
-    ld a, [hl]
-    cp NWIN
-    jr nz, .col
+    ld a, [nKb]
+    cp [hl]
+    jp nz, .col
     ret
 
 Row104:
