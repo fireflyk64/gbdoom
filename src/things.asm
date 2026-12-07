@@ -3,6 +3,10 @@
 DEF TH_MAX      EQU 6           ; things shown at once
 DEF OBJ_TILE0   EQU 48
 DEF OBJ_UP      EQU 16          ; sprites' pictures one VBlank loads
+DEF THINGS      EQU $D600       ; WRAM bank 1: the things, 16 bytes each: x, y, kind, floor, state, health, timer
+DEF T_KIND      EQU 4
+DEF T_STATE     EQU 7           ; 0 gone, 1 there, 2 an enemy asleep, 3 awake
+DEF T_HEALTH    EQU 8
 
 SECTION "tvars", WRAM0
 wOamCur:: db                    ; which of the two sprite tables is shown
@@ -13,6 +17,10 @@ tLast: ds 5                     ; where the player was and looked when the table
 tIdx: db
 tVis: dw
 tKind: db
+tPick: db
+wShownN:: db
+wShownHead:: db
+wShown:: ds TH_MAX * 3
 tFloor: dw
 tLogD: dw
 tSx: db
@@ -137,6 +145,14 @@ Things::
     ld a, [wOamReady]
     or a
     ret nz
+    ld a, [wThDirty]            ; a thing moved or went: the table again whatever
+    or a
+    jr z, .same
+    xor a
+    ld [wThDirty], a
+    dec a
+    ld [tLast + 4], a
+.same
     ld hl, tLast
     ld d, 0
     ldh a, [hPX]
@@ -206,12 +222,14 @@ Things::
     add hl, de
     and [hl]
     jp z, .next
-    ld l, c
+    ld l, c                     ; its record: 16 bytes in RAM
     ld h, 0
     add hl, hl
     add hl, hl
     add hl, hl
-    set 6, h
+    add hl, hl
+    ld de, THINGS
+    add hl, de
     ldh a, [hPX]                ; from the player
     ld e, a
     ldh a, [hPX + 1]
@@ -237,9 +255,12 @@ Things::
     ld [tKind], a
     ld a, [hl+]
     ld [tFloor], a
-    ld a, [hl]
+    ld a, [hl+]
     ld [tFloor + 1], a
+    ld a, [hl]                  ; gone?
     pop bc
+    or a
+    jp z, .next
     ld a, b                     ; not within 1024 either way: too far
     add 4
     cp 8
@@ -435,7 +456,7 @@ Things::
     ld [hl+], a
     ld a, [tLogD + 1]
     ld [hl+], a
-    ld a, [tKind]
+    ld a, [tIdx]
     ld [hl+], a
     ld a, [tSx]
     ld [hl+], a
@@ -462,6 +483,7 @@ Things::
     ld [tOam + 1], a
     xor a
     ld [tObjN], a
+    ld [wShownN], a
     ld [tD1], a
     dec a
     ld [tD0], a
@@ -492,13 +514,25 @@ Things::
     inc hl
     ld [hl], $FF
     inc hl
-    ld a, [hl+]                 ; kind
-    ld c, a
+    ld a, [hl+]                 ; which thing: its kind is in its record
+    ld [tPick], a
+    push hl
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld de, THINGS + 4
+    add hl, de
+    ld c, [hl]
+    pop hl
     ld a, [hl+]
     ld [tSx], a
     ld a, [hl+]
     ld [tFy], a
     ld a, [hl]                  ; size
+    ld [tClass], a
     ld l, c                     ; its frame: TH frames + (kind * 7 + size) * 8
     ld h, 0
     ld d, h
@@ -541,6 +575,23 @@ Things::
     add b
     cp 41
     jp nc, .rest
+    ld a, [wShownN]             ; for the weapon: what is shown, nearest first: which, where across, how big
+    ld e, a
+    inc a
+    ld [wShownN], a
+    ld a, e
+    add a
+    add e
+    ld e, a
+    ld d, 0
+    ld hl, wShown
+    add hl, de
+    ld a, [tPick]
+    ld [hl+], a
+    ld a, [tSx]
+    ld [hl+], a
+    ld a, [tClass]
+    ld [hl], a
     ld hl, tFr + 4
     ld de, tSrc + 1
     ld a, [hl+]
@@ -656,6 +707,7 @@ Things::
 .tail
     ld l, 160
     ld a, [wHead]
+    ld [wShownHead], a
     ld [hl+], a
     inc l
     ld a, [tObjN]

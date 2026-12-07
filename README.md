@@ -56,7 +56,12 @@ reference itself with true pictures; `tools/panowalk.py` makes a video of a walk
   pictures a second.
 - Things (enemies, pickups, lamps) are hardware sprites (`tools/things.py`, `src/things.asm`): their pictures
   come from the WAD at build time, at seven sizes in three colours; the nearest six a table says the player's
-  subsector can see are shown, moved with the scroll while turning. They stand still: no rules yet.
+  subsector can see are shown, moved with the scroll while turning.
+- A first part of the rules (`src/game.asm`): pickups add to health, armor and ammunition (the bar shows them);
+  button A fires a pistol at the nearest enemy in the middle of the view; enemies wake when seen, walk at the
+  player and shoot; an enemy shot dead leaves its body; the player's death starts the level again. Not yet:
+  doors and lifts, true lines of sight (a table per subsector stands in), walking and firing pictures, the
+  other weapons, sound.
 - The far panoramas of E1M1 are 908 places, about 1 MB; the ROM is 2 MB.
 - Not tried on hardware.
 

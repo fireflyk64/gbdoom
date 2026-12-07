@@ -250,7 +250,7 @@ def main():
         w(f'th_tiles{i}.bin', d)
         asm.append(f'SECTION "th_tiles{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/th_tiles{i}.bin"')
         bank += 1
-    w('th_opal.bin', T['opal']); w('th_thr.bin', T['thr'])
+    w('th_opal.bin', T['opal']); w('th_thr.bin', T['thr']); w('th_kinds.bin', T['rules'])
     ff = bytearray([0xFF]) * 256
     for f in range(3):
         ff[hydata.SOLID_TILE + f] = f

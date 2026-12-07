@@ -463,6 +463,7 @@ Start:
     dec b
     jr nz, .pb
     call LoadLevel
+    call InitGame
     ld a, $FF
     ld [wTabAngle], a
     ld [wPlace], a
@@ -699,12 +700,23 @@ IF DEF(DEBUG_DL)
 ENDC
     ld a, [wLCDC]
     ldh [rLCDC], a
-    ld a, $20                   ; the pad; turning is the scroll register alone
+    ld hl, wGameTicks
+    inc [hl]
+    ld a, $10                   ; the buttons, then the pad; turning is the scroll register alone
     ldh [rP1], a
     ldh a, [rP1]
     ldh a, [rP1]
     cpl
     and $0F
+    swap a
+    ld b, a
+    ld a, $20
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]
+    cpl
+    and $0F
+    or b
     ldh [hJoy], a
     ld b, a
     ld a, $30
@@ -739,6 +751,7 @@ ENDC
     sub 64                      ; the view is the screen's left 128 pixels
     ldh [rSCX], a
     call SpritesVBlank
+    call HudStats
     ld a, [wDLCur]
     ld h, a
     ld l, 64                    ; (the palettes are fixed: loaded once)
@@ -963,7 +976,10 @@ Main:
     call HeadAngle
     pop af
     or a
-    call z, Move
+    jr nz, .nogame
+    call Move
+    call Game
+.nogame
 .wp ld a, [wPresent]            ; the last map still to be copied: it is not ours to write yet
     cp 2
     jr nz, .go
@@ -1138,6 +1154,7 @@ INCLUDE "src/render.asm"
 INCLUDE "src/collide.asm"
 INCLUDE "src/near.asm"
 INCLUDE "src/things.asm"
+INCLUDE "src/game.asm"
 
 SinTable:
     INCBIN "build/sin.bin"

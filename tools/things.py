@@ -14,7 +14,14 @@ KINDS = {3004: ('POSSA1', 'zombieman'), 9: ('SPOSA1', 'shotgun guy'), 3001: ('TR
          2001: ('SHOTA0', 'shotgun'), 2002: ('MGUNA0', 'chaingun'), 2003: ('LAUNA0', 'rocket launcher'),
          2007: ('CLIPA0', 'clip'), 2008: ('SHELA0', 'shells'), 2046: ('BROKA0', 'box of rockets'),
          2048: ('AMMOA0', 'box of bullets'), 2049: ('SBOXA0', 'box of shells'), 2028: ('COLUA0', 'lamp'),
-         48: ('ELECA0', 'tech column'), 35: ('CBRAA0', 'candelabra')}
+         48: ('ELECA0', 'tech column'), 35: ('CBRAA0', 'candelabra'),
+         -1: ('POSSL0', 'dead zombieman'), -2: ('SPOSL0', 'dead shotgun guy'), -3: ('TROOM0', 'dead imp')}
+# what a kind is to the rules: (class: 0 nothing, 1 picked up, 2 enemy; which of the player's numbers it adds to
+# (0 health, 1 armor, 2 bullets, 3 shells), how much, up to what; an enemy's health; what its body is)
+RULES = {3004: (2, 0, 0, 0, 20, -1), 9: (2, 0, 0, 0, 30, -2), 3001: (2, 0, 0, 0, 60, -3),
+         2014: (1, 0, 1, 200), 2015: (1, 1, 1, 200), 2011: (1, 0, 10, 100), 2012: (1, 0, 25, 100),
+         2018: (1, 1, 100, 100), 2019: (1, 1, 200, 200), 2007: (1, 2, 10, 200), 2048: (1, 2, 50, 200),
+         2008: (1, 3, 4, 50), 2049: (1, 3, 20, 50), 2001: (1, 3, 8, 50), 2002: (1, 2, 20, 200)}
 # sizes: screen pixels per map unit.  The view has 102 pixels to a unit of slope, so a size is right at 102 / it units
 SCALES = [1 / 8, 1 / 6, 1 / 4, 1 / 3, 1 / 2, 3 / 4, 1]
 MAXW = 32                                # no wider than four sprites (ten fit on a line), no taller than four
@@ -119,7 +126,7 @@ def data(wad, lv, lab):
     K = build(wad)
     kinds = list(K)
     raw = wad.level(lv.name).things
-    things = [(x, y, kinds.index(t)) for x, y, ang, t, fl in raw if t in K and fl & 4]          # (as at the hardest skills)
+    things = [(x, y, kinds.index(t)) for x, y, ang, t, fl in raw if t in K and fl & 2]          # (as at the middle skill)
     assert len(things) <= 256
     recs = bytearray()
     for x, y, k in things:
@@ -166,7 +173,11 @@ def data(wad, lv, lab):
     edges = [round(256 * math.log2(kk / math.sqrt(SCALES[i] * SCALES[i + 1]))) for i in range(len(SCALES) - 1)]
     far = round(256 * math.log2(kk / SCALES[0] * 1.4))
     thr = b''.join(struct.pack('<H', v) for v in [far] + edges)
-    return dict(things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
+    rules = bytearray()
+    for t in kinds:
+        r = RULES.get(t, (0,)) + (0,) * 6
+        rules += bytes([r[0], r[1], r[2], r[3], r[4], kinds.index(r[5]) if r[5] else 0, 0, 0])
+    return dict(rules=bytes(rules), things=bytes(recs), n=len(things), vis=bytes(vis), vw=vw, frames=bytes(frames), tiles=[bytes(b) for b in banks],
                 opal=bytes(opal), thr=thr, lku=round(256 * math.log2(kk * 16)))
 
 
