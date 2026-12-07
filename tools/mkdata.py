@@ -247,6 +247,7 @@ def main():
     # colours: the blocks' palettes and tables (tools/edata.py): a table of where each block's 624 bytes are
     # (4 bytes a block, 64 blocks a row: bank less the first, address; address 0: no such block), then the records
     CT = ED.colour_tables()
+    print(f'colours: {len(CT)} set(s) of palettes; {ED.exact:.1f}% of cells get their own colours')
     nrow = (ED.nby + edata.BLK - 1) // edata.BLK
     tab = bytearray(nrow * 256); cb = [bytearray()]
     for (bi, bj), rec in sorted(CT.items()):

@@ -33,10 +33,11 @@ flat surfaces in the level's colours with black outlines. The view is the screen
 - **Between places** the view is mixed: the columns are the nearest place's, and where the next place along the
   way the player is off it has the same surfaces in a column, its rows are moved toward that place's by how
   far he is between them. Walls grow and slide as he walks; the window is remade each time that changes.
-- **Colours** (`tools/colours.py`, `tools/edata.py`): a palette is three colours and black. For each block of
-  4 x 4 points of the places' grid the build chooses the eight palettes that serve the cells of the places
-  shown there best (about 92% of cells get their own colours; the rest the nearest), with tables from a
-  cell's surfaces to its palette and tile. The ROM loads them when the player comes into the block.
+- **Colours** (`tools/colours.py`, `tools/edata.py`): a palette is three colours and black. The build chooses
+  sixteen of the level's colours and eight palettes for the whole level, so a surface's colour never changes
+  as the player walks, with tables from a cell's surfaces to its palette and tile. About 73% of cells get
+  exactly their own colours; the rest (mostly edges between two colours no palette has together) the nearest.
+  (A set of palettes for each block of places serves 92%, but colours then change from block to block.)
 - **Turning** is the scroll register alone, 60 times a second: strip cell `c` is map column `c & 31`; only
   the columns that come into the window are made.
 - The map is double buffered and swapped in VBlank. Nothing is done per scan line but the bar's split.

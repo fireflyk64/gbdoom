@@ -2,7 +2,8 @@
 import math
 from wad import Wad
 
-MAXCOL = 32          # surfaces told apart, per level (0: nothing drawn there)
+BANDS = False        # walls as their textures' strips of colour (an experiment: the ROM's tables are for 32 colours)
+MAXCOL = 48 if BANDS else 32          # surfaces told apart, per level (0: nothing drawn there)
 WHITE, GREY1, GREY2, BLACK = 0, 1, 2, 3   # what is shown: a surface's byte is id * 4 + its fill
 
 
@@ -44,8 +45,16 @@ def compile_level(wad, name):
 
         def tex(nm):
             return col(_shade(wad.texture_color(nm) if nm != '-' else (90, 90, 90), light, k))
-        C.segs.append(dict(v1=v1, v2=v2, front=front, back=back, linedef=ld, side=side,
-                           ucol=tex(sd[2]), lcol=tex(sd[3]), mcol=tex(sd[4])))
+
+        def bands(nm):
+            # the texture as level strips of colour: (its height, [(first row, row after the last, colour)])
+            if nm == '-' or not BANDS:
+                return None
+            H, bs = wad.texture_bands(nm)
+            return (H, [(a, b, col(_shade(c, light, k))) for a, b, c in bs])
+        C.segs.append(dict(v1=v1, v2=v2, front=front, back=back, linedef=ld, side=side, yoff=sd[1], flags=L[2],
+                           ucol=tex(sd[2]), lcol=tex(sd[3]), mcol=tex(sd[4]),
+                           ubands=bands(sd[2]), lbands=bands(sd[3]), mbands=bands(sd[4])))
     C.linedefs = [dict(v1=L[0], v2=L[1], flags=L[2], special=L[3], tag=L[4],
                        front=lv.sidedefs[L[5]][5], back=(lv.sidedefs[L[6]][5] if L[6] != 0xFFFF else -1)) for L in lv.linedefs]
     C.blockmap = lv.blockmap
@@ -84,4 +93,7 @@ def compile_level(wad, name):
         fill = GREY1 if abs(math.cos(math.atan2(y2 - y1, x2 - x1))) > 0.7 else GREY2
         for k in ('ucol', 'lcol', 'mcol'):
             s[k] = ix[s[k]] * 4 + fill
+        for k in ('ubands', 'lbands', 'mbands'):
+            if s[k]:
+                s[k] = (s[k][0], [(a, b, ix[c] * 4 + fill) for a, b, c in s[k][1]])
     return C

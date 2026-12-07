@@ -30,8 +30,8 @@ def demands(cl):
     return d
 
 
-def choose(d):
-    """-> palettes: [[c0, c1, c3]] (None: free)"""
+def choose(d, fills_last=False):
+    """-> palettes: [[c0, c1, c3]] (None: free).  fills_last: only the edges' pairs; the caller places the rest"""
     pals = []
     for (k, *c), n in sorted(((k, n) for k, n in d.items() if k[0] == 'E'), key=lambda kn: -kn[1]):
         if c[0] == c[1]:
@@ -41,6 +41,8 @@ def choose(d):
     while len(pals) < NPAL:
         pals.append([None, None, None])
     have = lambda c: any(c in p for p in pals)
+    if fills_last:
+        return pals
     for want in sorted((k for k in d if k[0] != 'E'), key=lambda k: -d[k]):
         need = [c for c in want[1:] if not have(c)] if want[0] == 'S' else None
         if want[0] == 'S':

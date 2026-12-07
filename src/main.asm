@@ -688,6 +688,14 @@ VBlankISR:
     ld a, [wLCDC]
     xor LCDCF_BG9C00
     ld [wLCDC], a
+    ld a, [wPalArm]             ; the picture now shown is the first in a new block's palettes: they change with it
+    or a
+    jr z, .nopal
+    xor a
+    ld [wPalArm], a
+    inc a
+    ld [wPalDirty], a
+.nopal
     ld a, [wDLCur]
     xor HIGH(wDL0) ^ HIGH(wDL1)
     ld [wDLCur], a
@@ -759,7 +767,7 @@ ENDC
     ld b, 64
     ld a, $80
     jr nz, .pl
-    ld hl, wPalRAM + 56
+    ld hl, wPal7
     ld b, 8
     ld a, $80 | 56
 .pl ldh [rBCPS], a
@@ -767,8 +775,20 @@ ENDC
     ldh [rBCPD], a
     dec b
     jr nz, .pw
+    ld a, [wPalDirty]
+    or a
+    jr z, .pk
     xor a
     ld [wPalDirty], a
+    ld hl, wPalRAM + 56
+    ld de, wPal7
+    ld b, 8
+.p7 ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .p7
+.pk
     call SpritesVBlank
     call HudStats
     ld a, [wDLCur]
@@ -1026,7 +1046,14 @@ Main:
 .set
     xor a
     ld [wPhase], a
-    ld a, 2
+    ld a, [wPalWant]            ; (a new block's palettes go with this picture)
+    or a
+    jr z, .np
+    xor a
+    ld [wPalWant], a
+    inc a
+    ld [wPalArm], a
+.np ld a, 2
     ld [wPresent], a
     ld hl, wFrames
     inc [hl]

@@ -9,7 +9,8 @@ from panoedge import columns
 G, W = 22, 20
 RECIP = 65536 // G + 1          # (v * RECIP) >> 16 = v // G for the distances a level has
 REACH = 1400                    # a door further than this from a place is not looked for in it
-BLK = 4                         # colours: one set of palettes for a block of BLK x BLK points of the grid
+BLK = 256                       # colours: one set of palettes for a block of BLK x BLK points of the grid: here the
+                                # whole level, so that a surface's colour never changes as the player walks
 SOLID_TILE, VLINE_TILE = 76, 83
 SLOT = (0, 1, 3)                # a palette's three colours are its indices 0, 1, 3 (2 is black: the outlines)
 
@@ -105,10 +106,10 @@ class Data:
         if hasattr(self, 'blocks'):
             return self.blocks
         lv = self.lv
-        h = hashlib.sha1(pickle.dumps((self.places, self.grid, [bytes(p) for p in self.packed], lv.colors, BLK, 1))).hexdigest()[:16]
+        h = hashlib.sha1(pickle.dumps((self.places, self.grid, [bytes(p) for p in self.packed], lv.colors, BLK, 3))).hexdigest()[:16]
         path = os.path.join(cache, f'ecol_{h}.pickle')
         if os.path.exists(path):
-            self.blocks = pickle.load(open(path, 'rb'))
+            self.blocks, self.exact = pickle.load(open(path, 'rb'))
             return self.blocks
         rgb = np.array([[c * 255 // 31 for c in t] for t in lv.colors] + [(0, 0, 0)] * (64 - len(lv.colors)), dtype=np.int64)
         dist = lambda x, y: int(((rgb[x] - rgb[y]) ** 2).sum())
@@ -119,7 +120,7 @@ class Data:
                 cols, splits = edgepack.unpack(self.packed[i])
                 dem[i] = colours.demands([edgeview.cell_column(cols[c], cols[(c + 1) % 80], splits[(c + 1) % 80], full=True) for c in range(80)])
             return dem[i]
-        self.blocks = {}
+        self.blocks = {}; good = total = 0
         for bj in range((self.nby + BLK - 1) // BLK):
             for bi in range(256 // BLK):
                 ps = {self.grid[j * 256 + i] for j in range(bj * BLK, min(bj * BLK + BLK, self.nby)) for i in range(bi * BLK, bi * BLK + BLK)} - {0xFFFF}
@@ -128,13 +129,31 @@ class Data:
                 d = collections.Counter()
                 for i in ps:
                     d.update(demand(i))
-                pals = [[0 if c is None else c for c in p] for p in colours.choose(d)]
+                raw = colours.choose(d, fills_last=True)
                 use = collections.Counter()
                 for k, n in d.items():
                     for c in k[1:]:
                         use[c] += n
-                mine = [c for c, _ in use.most_common(16)]
+                # the block's 16 colours: the most used, then those least like any already taken (much used first)
+                mine = [use.most_common(1)[0][0]]
+                while len(mine) < min(16, len(use)):
+                    mine.append(max((c for c in use if c not in mine),
+                                    key=lambda c: min(dist(c, m_) for m_ in mine) * (1 + use[c]) ** 0.5))
                 mine += [mine[0]] * (16 - len(mine))
+                # ... and each of them is to be in some palette: those the edges' pairs left out take the free places
+                slots = [(pi, s) for pi, p in enumerate(raw) for s in range(3) if p[s] is None]
+                for c in mine:
+                    if not any(c in p for p in raw) and slots:
+                        pi, s_ = slots.pop(0); raw[pi][s_] = c
+                for k, n in d.items():
+                    total += n
+                    if k[0] == 'S':
+                        good += n * any(k[1] in p for p in raw)
+                    elif k[0] == 'E':
+                        good += n * (k[1] == k[2] and any(k[1] in p[:2] for p in raw) or any(p[0] == k[1] and p[1] == k[2] for p in raw))
+                    else:
+                        good += n * any(k[1] in p and k[2] in p for p in raw)
+                pals = [[0 if c is None else c for c in p] for p in raw]
                 local = bytes(min(range(16), key=lambda l: (dist(c, mine[l]), l)) for c in range(32))
                 fill = bytes((lambda b: b[1] | b[2] << 3)(min((dist(c, p[s]), pi, s) for pi, p in enumerate(pals) for s in range(3))) for c in mine)
                 edge = bytes(min((dist(a, p[0]) + dist(b, p[1]), pi) for pi, p in enumerate(pals))[1] for a in mine for b in mine)
@@ -146,7 +165,8 @@ class Data:
                         r, g, b = lv.colors[c] if c is not None else (0, 0, 0)
                         hw += struct.pack('<H', r | g << 5 | b << 10)
                 self.blocks[bi, bj] = local + fill + edge + up + bytes(hw)
-        pickle.dump(self.blocks, open(path, 'wb'))
+        self.exact = 100 * good / max(total, 1)
+        pickle.dump((self.blocks, self.exact), open(path, 'wb'))
         return self.blocks
 
     def block_of(self, x, y, last=None):

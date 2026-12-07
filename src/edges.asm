@@ -97,7 +97,10 @@ tRec: dw
 SECTION "ctab", WRAM0, ALIGN[6]
 cLocal: ds 32                   ; the block's colours: a level colour -> one of its 16,
 cFill: ds 16                    ;   one of its 16 -> palette | slot << 3 (a slot is palette index 0, 1 or 3)
-wPalRAM:: ds 64                 ;   and its eight palettes, for VBlank to load
+wPalRAM:: ds 64                 ;   and its eight palettes
+wPal7:: ds 8                    ; the last palette as the screen has it (the bar's line borrows it)
+wPalWant:: db                   ; the palettes are of a block whose first picture is not yet drawn,
+wPalArm:: db                    ;   ... is on its way to the screen: at its flip they are loaded
 wPalDirty:: db
 
 SECTION "eedges", WRAM0, ALIGN[6]
@@ -528,14 +531,7 @@ Places:
 
 ; the block of the grid the player is in: if it is another (and has colours), its tables and palettes
 Block:
-    ld a, [eGi]
-    srl a
-    srl a
-    ld b, a
-    ld a, [eGj]
-    srl a
-    srl a
-    ld c, a
+    ld bc, 0                    ; (one block: the whole level has one set of palettes, so no colour ever changes)
     ld hl, eBi
     ld a, [hl+]
     cp b
@@ -580,8 +576,8 @@ Block:
     ld de, wPalRAM
     ld b, 64
     call .cp
-    ld a, 1
-    ld [wPalDirty], a
+    ld a, 1                     ; (they go to the screen with the first picture drawn in them: Main, VBlank)
+    ld [wPalWant], a
     ret
 .cp ld a, [hl+]
     ld [de], a

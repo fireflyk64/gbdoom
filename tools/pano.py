@@ -7,6 +7,7 @@ sys.path.insert(0, HERE)
 from engine import Renderer
 import pvs as pvsmod
 
+BANDS = True             # walls as their textures' strips of colour
 NC = 320                 # columns round the circle, 2 pixels each
 K = 160 / (math.pi / 2)  # pixels per radian (and per unit of slope, up and down)
 H = 128
@@ -30,6 +31,40 @@ class Pano:
         self.segi = np.array([[s['front'], s['back'], s['ucol'], s['lcol'], s['mcol']] for s in lv.segs], dtype=np.int32)
         self.sect = np.array([[s['floor'], s['ceil'], int(s['sky']), s['fcol'], s['ccol']] for s in lv.sectors], dtype=np.int32)
         self.lib = _lib()
+        # each wall part's texture strips as heights in the level (BANDS: off to see the walls plain):
+        # per seg, for its upper, lower and middle part, where in `bands` its list is (-1: one colour)
+        off = []; flat = []
+        for s in lv.segs:
+            fs = lv.sectors[s['front']]; bs = lv.sectors[s['back']] if s['back'] >= 0 else None
+            for key in ('ubands', 'lbands', 'mbands'):
+                b = s.get(key) if BANDS else None
+                if not b or len(b[1]) < 2:
+                    off.append(-1); continue
+                Ht, strips = b
+                low, upper = s['flags'] & 16, s['flags'] & 8
+                if key == 'mbands':
+                    zt, zb = fs['ceil'], fs['floor']
+                    top = zb + Ht if low else zt
+                elif key == 'ubands':
+                    zt, zb = fs['ceil'], (bs['ceil'] if bs else fs['floor'])
+                    top = zt if upper else zb + Ht
+                else:
+                    zt, zb = (bs['floor'] if bs else fs['ceil']), fs['floor']
+                    top = fs['ceil'] if low else zt
+                if zt <= zb:
+                    off.append(-1); continue
+                lst = []; z = zt; r = (top - zt + s['yoff']) % Ht
+                while z > zb and len(lst) < 12:
+                    a, e, c = next(t for t in strips if t[0] <= r < t[1])
+                    z = max(zb, z - (e - r)); r = e % Ht
+                    if lst and lst[-1][1] == c:
+                        lst[-1] = (z, c)
+                    else:
+                        lst.append((z, c))
+                if len(lst) < 2:
+                    off.append(-1); continue
+                off.append(len(flat)); flat += [len(lst)] + [v for zc in lst for v in zc]
+        self.bandoff = np.array(off, dtype=np.int32); self.bands = np.array(flat + [0], dtype=np.int32)
         th = (np.arange(NC) + 0.5) * 2 * math.pi / NC             # column 0 looks east; then clockwise
         self.dir = np.ascontiguousarray(np.stack([np.cos(th), -np.sin(th)], axis=1))
         self.vs = np.full(NC, K)
@@ -42,7 +77,7 @@ class Pano:
         p = lambda a: a.ctypes.data_as(ctypes.c_void_p)
         self.lib.cast(len(self.seg), p(self.seg), p(self.segi), p(self.sect), ctypes.c_double(px), ctypes.c_double(py),
                       ctypes.c_double(viewz), n, p(dirs), p(vs), H, p(out), p(depth),
-                      ctypes.c_double(tmin), ctypes.c_double(tmax))
+                      ctypes.c_double(tmin), ctypes.c_double(tmax), p(self.bandoff), p(self.bands))
         return np.ascontiguousarray(out.T), depth
 
     def render(self, px, py, viewz=None, tmin=0.01, tmax=0.0):

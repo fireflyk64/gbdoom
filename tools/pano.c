@@ -13,13 +13,26 @@ static int row(double h, double viewz, double sc, int H) {
     return r < 0 ? 0 : r > H ? H : (int)r;
 }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* rows y0..y1 of a wall part: one colour, or its texture's strips: at bands[off]: how many, then (height where
+   the strip ends, colour) from the top down */
+static void part(unsigned char *col, int y0, int y1, int colour, int off, const int *bands,
+                 double viewz, double sc, int H) {
+    if (off < 0) { if (y1 > y0) memset(col + y0, colour, y1 - y0); return; }
+    int n = bands[off], y = y0;
+    for (int i = 0; i < n && y < y1; i++) {
+        int yb = i == n - 1 ? y1 : clampi(row(bands[off + 1 + 2 * i], viewz, sc, H), y, y1);
+        memset(col + y, bands[off + 2 + 2 * i], yb - y);
+        y = yb;
+    }
+}
 
 /* tmin: nothing nearer is there at all; tmax: stop there, leaving 255 where the ray is still open
    seg: ax ay ex ey; segi: front back ucol lcol mcol; sect: floor ceil sky fcol ccol
    out: nray columns of H bytes; depth: per ray, how far the wall that closes it is */
 void cast(int nseg, const double *seg, const int *segi, const int *sect,
           double px, double py, double viewz, int nray, const double *dir, const double *vs,
-          int H, unsigned char *out, float *depth, double tmin, double tmax) {
+          int H, unsigned char *out, float *depth, double tmin, double tmax,
+          const int *bandoff, const int *bands) {
     Hit *hits = malloc(sizeof(Hit) * nseg);
     for (int k = 0; k < nray; k++) {
         double dx = dir[2 * k], dy = dir[2 * k + 1];
@@ -50,10 +63,11 @@ void cast(int nseg, const double *seg, const int *segi, const int *sect,
             if (fc > viewz || fs[2]) memset(col + ct, fs[4], yl - ct);
             if (ff < viewz) memset(col + yh, fs[3], cb - yh);
             if (!bs || bs[1] <= ff || bs[0] >= fc || bs[1] <= bs[0]) {
-                if (!bs) memset(col + yl, sg[4], yh - yl);
+                const int *bo = bandoff + 3 * hits[j].i;          /* upper, lower, middle */
+                if (!bs) part(col, yl, yh, sg[4], bo[2], bands, viewz, sc, H);
                 else {
-                    int m = clampi(row(bs[1], viewz, sc, H), yl, yh); memset(col + yl, sg[2], m - yl);
-                    int m2 = clampi(row(bs[0], viewz, sc, H), m, yh); memset(col + m2, sg[3], yh - m2);
+                    int m = clampi(row(bs[1], viewz, sc, H), yl, yh); part(col, yl, m, sg[2], bo[0], bands, viewz, sc, H);
+                    int m2 = clampi(row(bs[0], viewz, sc, H), m, yh); part(col, m2, yh, sg[3], bo[1], bands, viewz, sc, H);
                     if (m2 > m) memset(col + m, sg[4], m2 - m);
                 }
                 depth[k] = (float)hits[j].t;
@@ -61,8 +75,9 @@ void cast(int nseg, const double *seg, const int *segi, const int *sect,
                 break;
             }
             ct = yl; cb = yh;
-            if (bs[1] < fc) { int m = clampi(row(bs[1], viewz, sc, H), yl, yh); memset(col + yl, sg[2], m - yl); ct = m; }
-            if (bs[0] > ff) { int m = clampi(row(bs[0], viewz, sc, H), ct, yh); memset(col + m, sg[3], yh - m); cb = m; }
+            const int *bo = bandoff + 3 * hits[j].i;
+            if (bs[1] < fc) { int m = clampi(row(bs[1], viewz, sc, H), yl, yh); part(col, yl, m, sg[2], bo[0], bands, viewz, sc, H); ct = m; }
+            if (bs[0] > ff) { int m = clampi(row(bs[0], viewz, sc, H), ct, yh); part(col, m, yh, sg[3], bo[1], bands, viewz, sc, H); cb = m; }
         }
     }
     free(hits);

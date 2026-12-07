@@ -102,6 +102,89 @@ class Wad:
                     self._tex[tn] = tuple(a // wsum for a in acc) if wsum else (128, 128, 128)
         return self._tex.get(name, (128, 128, 128))
 
+    def texture_bands(self, name, most=3, least=8, gain=900):
+        """a wall texture as a few level strips: (its height, [(first row, row after the last, (r, g, b))]).
+        Rows are averaged across; then the strips that lower the squared error most are split off, while that
+        is worth it (a strip is at least `least` rows)"""
+        if not hasattr(self, '_bands'):
+            self._bands = {}
+        if name in self._bands:
+            return self._bands[name]
+        rows = self._texture_rows(name)
+        if rows is None:
+            self._bands[name] = (128, [(0, 128, self.texture_color(name))])
+            return self._bands[name]
+        H = len(rows)
+        pre = [[0, 0, 0, 0, 0, 0]]
+        for r in rows:
+            p = pre[-1]
+            pre.append([p[0] + r[0], p[1] + r[1], p[2] + r[2], p[3] + r[0] ** 2, p[4] + r[1] ** 2, p[5] + r[2] ** 2])
+
+        def sse(a, b):
+            n = b - a
+            return sum(pre[b][3 + k] - pre[a][3 + k] - (pre[b][k] - pre[a][k]) ** 2 / n for k in range(3))
+        cuts = [0, H]
+        while len(cuts) - 1 < most:
+            best = None
+            for i in range(len(cuts) - 1):
+                a, b = cuts[i], cuts[i + 1]
+                for c in range(a + least, b - least + 1):
+                    g = sse(a, b) - sse(a, c) - sse(c, b)
+                    if best is None or g > best[0]:
+                        best = (g, c)
+            if best is None or best[0] < gain * H / 16:
+                break
+            cuts = sorted(cuts + [best[1]])
+        out = [(a, b, tuple(int((pre[b][k] - pre[a][k]) / (b - a)) for k in range(3))) for a, b in zip(cuts, cuts[1:])]
+        self._bands[name] = (H, out)
+        return self._bands[name]
+
+    def _texture_rows(self, name):
+        """the texture's rows, each averaged across: [(r, g, b)] or None"""
+        if not hasattr(self, '_texdef'):
+            self._texdef = {}
+            pn = self.lump('PNAMES')
+            self._pnames = [_name(pn[4 + 8 * i:12 + 8 * i]) for i in range(struct.unpack_from('<i', pn, 0)[0])]
+            for lumpname in ('TEXTURE1', 'TEXTURE2'):
+                t = self.lump(lumpname)
+                if not t:
+                    continue
+                for i in range(struct.unpack_from('<i', t, 0)[0]):
+                    o = struct.unpack_from('<i', t, 4 + 4 * i)[0]
+                    w, h = struct.unpack_from('<hh', t, o + 12)
+                    np_ = struct.unpack_from('<h', t, o + 20)[0]
+                    self._texdef[_name(t[o:o + 8])] = (w, h, [struct.unpack_from('<hhh', t, o + 22 + 10 * k) for k in range(np_)])
+        if name not in self._texdef:
+            return None
+        w, h, patches = self._texdef[name]
+        pal = self.palette()
+        acc = [[0, 0, 0, 0] for _ in range(h)]
+        for ox, oy, pi in patches:
+            d = self.lump(self._pnames[pi])
+            if d is None:
+                continue
+            pw, ph = struct.unpack_from('<hh', d, 0)
+            for x in range(0, pw, 2):
+                if not 0 <= ox + x < w:
+                    continue
+                o = struct.unpack_from('<i', d, 8 + 4 * x)[0]
+                while d[o] != 0xFF:
+                    top, n = d[o], d[o + 1]
+                    for i in range(n):
+                        y = oy + top + i
+                        if 0 <= y < h:
+                            c = pal[d[o + 3 + i]]
+                            a = acc[y]; a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3] += 1
+                    o += n + 4
+        if not any(a[3] for a in acc):
+            return None
+        last = (128, 128, 128); out = []
+        for a in acc:
+            if a[3]:
+                last = (a[0] // a[3], a[1] // a[3], a[2] // a[3])
+            out.append(last)
+        return out
+
     # ---- level ----
     def level(self, name):
         i = self.index(name)
