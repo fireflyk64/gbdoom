@@ -782,13 +782,12 @@ NearSeg:                        ; hl = seg
     ld a, h
     ld [nSegIdx + 1], a
     call SegPtr
-    ld de, hSeg
-    ld b, 12
-.cp ld a, [hl+]
-    ld [de], a
-    inc e
-    dec b
-    jr nz, .cp
+    ld c, LOW(hSeg)
+    REPT 12
+    ld a, [hl+]
+    ldh [c], a
+    inc c
+    ENDR
     ldh a, [hSegV1]
     ld l, a
     ldh a, [hSegV1 + 1]
@@ -1381,7 +1380,7 @@ NearSeg:                        ; hl = seg
     ld [nMinor], a
 .go ld a, d
     ld [nPart], a
-    call Column
+    call ColumnFast
 .skip
     ld hl, nK
     ld a, [nK1]
@@ -1651,6 +1650,451 @@ EdgeLook:
     ld e, a
     ret
 
+; the rows (+ 8) of cells each edge crosses in this cell column: nFirst, nEnd
+Ranges:
+    ld c, 0
+.rg ld b, 0
+    ld hl, nYl
+    add hl, bc
+    ld d, [hl]
+    ld hl, nYr
+    add hl, bc
+    ld e, [hl]
+    ld a, d
+    cp e
+    jr c, .o
+    ld d, e
+    ld e, a
+.o  ld a, d
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld hl, nFirst
+    add hl, bc
+    ld [hl], a
+    ld a, e
+    add 7
+    rra
+    srl a
+    srl a
+    ld hl, nEnd
+    add hl, bc
+    ld [hl], a
+    inc c
+    ld a, [nNE]
+    cp c
+    jr nz, .rg
+    ret
+
+
+; one cell column of the wall, the usual way: all its width in the column, no two edges in one cell.
+; Anything else: Column, which does what tools/hybrid.py says case by case
+ColumnFast:
+    ld a, [nC0]
+    ld hl, nK
+    add [hl]
+    and 31
+    ld [nM], a
+    swap a
+    ld b, a
+    and $F0
+    ld l, a
+    ld [nStLo], a
+    ld a, b
+    and 1
+    add HIGH(STATE)
+    ld h, a
+    ld [nStHi], a
+    push hl
+    ld b, 16
+.sc ld a, [hl+]
+    cp ST_CLOSED
+    jr nz, .live
+    dec b
+    jr nz, .sc
+    pop hl
+    ld a, [nM]
+    add LOW(nDone)
+    ld l, a
+    ld a, HIGH(nDone)
+    adc 0
+    ld h, a
+    ld [hl], 1
+    ret
+.live
+    call Ranges
+    ld a, [nNE]
+    dec a
+    jr z, .ok
+    ld b, a
+    ld hl, nEnd
+    ld de, nFirst + 1
+.dj ld a, [de]
+    cp [hl]
+    jp c, .overlap
+    inc hl
+    inc de
+    dec b
+    jr nz, .dj
+.ok pop hl
+    ld a, [nM]
+    ldh [hMp], a
+    ld a, HIGH(wMapT)
+    ldh [hMp + 1], a
+    ld a, 8
+    ldh [hRow], a
+    xor a
+    ldh [hZ], a
+.zone                           ; the rows wholly in zone z
+    ldh a, [hZ]
+    ld c, a
+    ld a, [nNE]
+    cp c
+    ld a, 24
+    jr z, .lim
+    ld a, c
+    add LOW(nFirst)
+    ld e, a
+    ld a, HIGH(nFirst)
+    adc 0
+    ld d, a
+    ld a, [de]
+    cp 24
+    jr c, .lim
+    ld a, 24
+.lim
+    ld e, a
+    ldh a, [hRow]
+    ld d, a
+    ld a, e
+    sub d
+    jp c, .edge
+    jp z, .edge
+    ld b, a
+    ld a, e
+    ldh [hRow], a
+    ld a, c
+    add LOW(nZone)
+    ld e, a
+    ld a, HIGH(nZone)
+    adc 0
+    ld d, a
+    ld a, [de]
+    cp NONE
+    jr nz, .fill
+    ld a, l                     ; nothing of the wall there: past them
+    add b
+    ld l, a
+.sk ldh a, [hMp]
+    add 32
+    ldh [hMp], a
+    jr nc, .s2
+    ldh a, [hMp + 1]
+    inc a
+    ldh [hMp + 1], a
+.s2 dec b
+    jr nz, .sk
+    jp .edge
+.fill
+    ld [nKnown], a
+    ld d, a
+    ld a, [nPart]
+    or a
+    jr z, .whole
+    bit 7, d
+    jp z, .vpart
+    ld a, [nMinor]
+    or a
+    jp nz, .mflat
+.whole
+    ld a, d
+    and 3
+    add SOLID_TILE
+    ld c, a
+    ldh a, [hMp]
+    ld e, a
+    ldh a, [hMp + 1]
+    ld d, a
+.f  ld a, [hl]
+    or a
+    jr nz, .fo
+    ld [hl], ST_CLOSED
+    ld a, c
+    ld [de], a
+    inc d
+    inc d
+    ld a, $0F
+    ld [de], a
+    dec d
+    dec d
+.fn inc l
+    ld a, e
+    add 32
+    ld e, a
+    jr nc, .f2
+    inc d
+.f2 dec b
+    jr nz, .f
+    ld a, e
+    ldh [hMp], a
+    ld a, d
+    ldh [hMp + 1], a
+    jp .edge
+.fo bit 7, a
+    jr z, .fn
+    push hl
+    push de
+    push bc
+    ld b, a
+    ld [hl], ST_CLOSED
+    ld h, d
+    ld l, e
+    ld a, [nKnown]
+    ld c, a
+    call SettleCell
+    pop bc
+    pop de
+    pop hl
+    jr .fn
+.vpart                          ; the wall ends in this column: its open cells wait for what is beside it
+    ld a, [nPart]
+    ld e, a
+    and 7
+    ld c, a
+    ld a, e
+    and $40
+    swap a
+    or c
+    or $C0
+    ld c, a
+    ldh a, [hMp]
+    ld e, a
+    ldh a, [hMp + 1]
+    add 2
+    ld d, a
+.v  ld a, [hl]
+    or a
+    jr nz, .vo
+    ld [hl], c
+    ld a, [nKnown]
+    ld [de], a
+.vn inc l
+    ld a, e
+    add 32
+    ld e, a
+    jr nc, .v2
+    inc d
+.v2 dec b
+    jr nz, .v
+    ld a, e
+    ldh [hMp], a
+    ld a, d
+    sub 2
+    ldh [hMp + 1], a
+    jr .edge
+.vo bit 7, a
+    jr z, .vn
+    push hl
+    push de
+    push bc
+    ld b, a
+    ld [hl], ST_CLOSED
+    ld h, d
+    dec h
+    dec h
+    ld l, e
+    ld a, [nKnown]
+    ld c, a
+    call SettleCell
+    pop bc
+    pop de
+    pop hl
+    jr .vn
+.mflat                          ; a floor or ceiling in the lesser part of the column: only cells that wait take it
+    ldh a, [hMp]
+    ld e, a
+    ldh a, [hMp + 1]
+    ld d, a
+.m  ld a, [hl]
+    bit 7, a
+    jr z, .mn
+    push hl
+    push de
+    push bc
+    ld b, a
+    ld [hl], ST_CLOSED
+    ld h, d
+    ld l, e
+    ld a, [nKnown]
+    ld c, a
+    call SettleCell
+    pop bc
+    pop de
+    pop hl
+.mn inc l
+    ld a, e
+    add 32
+    ld e, a
+    jr nc, .m2
+    inc d
+.m2 dec b
+    jr nz, .m
+    ld a, e
+    ldh [hMp], a
+    ld a, d
+    ldh [hMp + 1], a
+.edge                           ; the rows edge z crosses
+    ldh a, [hZ]
+    ld c, a
+    ld a, [nNE]
+    cp c
+    ret z
+    ldh a, [hRow]
+    cp 24
+    ret nc
+    ld a, c
+    add LOW(nEnd)
+    ld e, a
+    ld a, HIGH(nEnd)
+    adc 0
+    ld d, a
+    ld a, [de]
+    cp 24
+    jr c, .e0
+    ld a, 24
+.e0 ldh [hLim], a
+.er ldh a, [hRow]
+    ld b, a
+    ldh a, [hLim]
+    cp b
+    jp z, .nextz
+    jp c, .nextz
+    ld a, [hl]
+    or a
+    jr z, .eopen
+    cp ST_CLOSED
+    jp z, .enext
+    push hl                     ; a cell that waits: the long way
+    ld a, b
+    ld [nRow], a
+    ldh a, [hZ]
+    ld [nZi], a
+    call RowBody
+    pop hl
+    jp .enext
+.eopen
+    ld a, [nMinor]              ; an edge in the lesser part of a cell: left out
+    or a
+    jp nz, .enext
+    push hl
+    ld a, b
+    dec a
+    add a
+    add a
+    add a
+    ld [nBase], a
+    ldh a, [hZ]
+    ld c, a
+    call EdgeLook
+    cp $FE
+    jr nc, .special
+    and 1
+    add a
+    ld b, a
+    ld a, c
+    add a
+    add a
+    add b
+    add LOW(nEK)
+    ld l, a
+    ld a, HIGH(nEK)
+    adc 0
+    ld h, a
+    ld a, [hl+]
+    or a
+    jr z, .edead
+    ld b, a
+    ld c, [hl]
+    pop hl
+    ld [hl], b
+    push hl
+    ldh a, [hMp]
+    ld l, a
+    ldh a, [hMp + 1]
+    ld h, a
+    ld [hl], d
+    inc h
+    inc h
+    ld a, e
+    and $F8
+    or c
+    ld [hl], a
+.edead
+    pop hl
+    jr .enext
+.special                        ; the cell is all above the edge (zone z) or all below it (the next)
+    ld b, a
+    ld a, [nPart]
+    or a
+    jr z, .spw
+    pop hl                      ; ... at a wall's end: the long way
+    push hl
+    ldh a, [hRow]
+    ld [nRow], a
+    ldh a, [hZ]
+    ld [nZi], a
+    call RowBody
+    pop hl
+    jp .enext
+.spw
+    ld a, b
+    cp $FF
+    jr z, .sp
+    inc c
+.sp ld hl, nZone
+    ld b, 0
+    add hl, bc
+    ld a, [hl]
+    pop hl
+    cp NONE
+    jr z, .enext
+    ld [hl], ST_CLOSED
+    and 3
+    add SOLID_TILE
+    ld d, a
+    push hl
+    ldh a, [hMp]
+    ld l, a
+    ldh a, [hMp + 1]
+    ld h, a
+    ld [hl], d
+    inc h
+    inc h
+    ld [hl], $0F
+    pop hl
+.enext
+    inc l
+    ldh a, [hMp]
+    add 32
+    ldh [hMp], a
+    jr nc, .e2
+    ldh a, [hMp + 1]
+    inc a
+    ldh [hMp + 1], a
+.e2 ldh a, [hRow]
+    inc a
+    ldh [hRow], a
+    jp .er
+.nextz
+    ldh a, [hZ]
+    inc a
+    ldh [hZ], a
+    jp .zone
+.overlap
+    pop hl
+    jp Column.go
+
 ; one cell column of the wall: nYl, nYr, nZone, nPart
 Column:
     ld a, [nC0]
@@ -1687,39 +2131,8 @@ Column:
     ld [hl], 1
     ret
 .live
-    ld c, 0
-.rg ld b, 0
-    ld hl, nYl
-    add hl, bc
-    ld d, [hl]
-    ld hl, nYr
-    add hl, bc
-    ld e, [hl]
-    ld a, d
-    cp e
-    jr c, .o
-    ld d, e
-    ld e, a
-.o  ld a, d
-    rrca
-    rrca
-    rrca
-    and $1F
-    ld hl, nFirst
-    add hl, bc
-    ld [hl], a
-    ld a, e
-    add 7
-    rra
-    srl a
-    srl a
-    ld hl, nEnd
-    add hl, bc
-    ld [hl], a
-    inc c
-    ld a, [nNE]
-    cp c
-    jr nz, .rg
+    call Ranges
+.go
     ld a, 8
     ld [nRow], a
     xor a

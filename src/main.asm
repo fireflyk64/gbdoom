@@ -123,6 +123,10 @@ hT1:: db
 hT2:: db
 hT3:: db
 hJoy:: db
+hMp:: dw                        ; the hybrid renderer's column: the map's tile cell of the row being done,
+hRow:: db                       ;   the row (+ 8), the zone, where the edge's rows end
+hZ:: db
+hLim:: db
 
 SECTION "stack", WRAM0[$C000]
 wStack:: ds 256
