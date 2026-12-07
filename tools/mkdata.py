@@ -203,7 +203,7 @@ def main():
     asm.append(f'SECTION "hy_tables", ROMX[$4000], BANK[{bank}]\nIlogTab::\n    INCBIN "build/hy_tables.bin"')
     inc.append(f'DEF HY_BK_TAB EQU {bank}')
     bank += 1
-    # the stored places: which a point of the grid shows (512 bytes a row), where each is, and the places packed
+    # the stored places: which a point of the grid shows (1024 bytes a row), where each is, and the places packed
     grid = b''.join(struct.pack('<H', v) for v in ED.grid)
     inc.append(f'DEF E_BK_GRID EQU {bank}')
     for o in range(0, len(grid), 16384):
@@ -248,7 +248,7 @@ def main():
     # (4 bytes a block, 64 blocks a row: bank less the first, address; address 0: no such block), then the records
     CT = ED.colour_tables()
     print(f'colours: {len(CT)} set(s) of palettes; {ED.exact:.1f}% of cells get their own colours')
-    nrow = (ED.nby + edata.BLK - 1) // edata.BLK
+    nrow = 1
     tab = bytearray(nrow * 256); cb = [bytearray()]
     for (bi, bj), rec in sorted(CT.items()):
         assert len(rec) == 624
@@ -280,7 +280,8 @@ def main():
     import things as _th
     seen = ED.masks(_th.placed(wad, lv))           # each place's stream begins with which things it sees
     inc.append(f'DEF TH_MASKW EQU {len(seen[0])}')
-    TILES = os.environ.get('TILES', '1') != '0'    # the wall-end columns' cells stored ready-made (bigger, faster)
+    TILES = os.environ.get('TILES', '0') == '1'    # the wall-end columns' cells stored ready-made (bigger, faster)
+    assert not TILES, 'ready-made cells: not with places made from key places'
     tcols = ED.tile_columns() if TILES else None
     inc.append(f'DEF E_TILES EQU {1 if TILES else 0}')
     if TILES:
@@ -290,9 +291,14 @@ def main():
     # (TILES) its wall-end columns' cells.  A block is unpacked when the view first needs it
     import edgepack
     where = []
+    # (a place made from key places: its blocks are edgepack.pack_child's)
     for i, d in enumerate(ED.packed):
-        st = edgepack.block_starts(d)
-        parts = [d[st[k]:st[k + 1]] + (tcols[i][k] if TILES else b'') for k in range(5)]
+        if ED.stream[i] is None:
+            st = edgepack.block_starts(d)
+        else:
+            d = ED.stream[i]
+            st = edgepack.child_starts(d, edgepack.unpack(ED.packed[i])[0])
+        parts = [d[st[k]:st[k + 1]] for k in range(5)]
         n = len(seen[i]) + 10 + sum(map(len, parts))
         base = 0x4000 + (len(fb[-1]) if len(fb[-1]) + n <= 16384 else 0) + len(seen[i]) + 10
         offs = [base + sum(map(len, parts[:k])) for k in range(5)]
@@ -302,10 +308,17 @@ def main():
     nrec = (len(ED.packed) * 8 + 16383) // 16384
     first = bank + nrec
     rec = bytearray()
+    # ... or, for a place made from key places: the first of them | $8000, the second ($FFFF: none)
     for i, (bk, ad) in enumerate(where):
-        pb, pa = pat.get(i, (-first, 0))
-        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, (first + pb) & 255, (first + pb) >> 8 | (0x80 if edata.HEAVY and ED.heavy(i) else 0), pa)
-    print(f'{sum(ED.heavy(i) for i in range(len(ED.packed)))} busy places: no pictures between them and their neighbours')
+        if ED.stream[i] is None:
+            pb, pa = pat.get(i, (-first, 0))
+            rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, (first + pb) & 255, (first + pb) >> 8, pa)
+        else:
+            a, b = ED.parents[i]
+            rec += struct.pack('<BBHHH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, a | 0x8000, 0xFFFF if b is None else b)
+    nch = sum(x is not None for x in ED.stream)
+    print(f'{len(ED.packed) - nch} key places, {sum(len(ED.packed[i]) for i in range(len(ED.packed)) if ED.stream[i] is None) / 1e6:.2f} MB; '
+          f'{nch} made from them, {sum(len(x) for x in ED.stream if x is not None) / 1e6:.2f} MB')
     inc.append(f'DEF E_BK_REC EQU {bank}')
     for o in range(0, len(rec), 16384):
         w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])

@@ -60,6 +60,101 @@ def block_starts(data):
     return out + [o]
 
 
+def pack_child(cols, need, A, B, tol=1):
+    """A place between key places, from theirs.  cols: its 80 columns; need[c]: the split column c must have
+    (None: any, its surfaces being its left neighbour's); A, B: (columns, splits) of its key places as unpacked
+    (B may be None).  In blocks of 16 columns:
+        m << 5 | n - 1     n columns as a key place has them, split and all: m = 0: A's, 1: B's, 2: the mean of
+                           the two (rows (a + b) >> 1, the rest A's).  Rows within tol of the true count as them
+        $60 | moved << 4 | split << 3 | m      one column from: m = 0..2 as above; 3, 4: A's column to the left,
+                           to the right; 5, 6: B's; 7: this place's own column to the left.  split: a byte
+                           follows, its split; moved: its rows follow as nibbles and literals, as in pack()
+        $80 | ...          one column of its own, as in pack()
+    (3..7 never reach out of the block.)  -> (bytes, the columns and splits the ROM gets from them)"""
+    out = bytearray(); dc = []; ds = []; run = None
+
+    def pred(m, c):
+        blk = c // BLOCK
+        if m == 7:
+            return (dc[c - 1], ds[c - 1]) if c % BLOCK else None
+        if m == 2:
+            if B is None:
+                return None
+            (sa, ra), (sb, rb) = A[0][c], B[0][c]
+            return ((sa, tuple((x + y) >> 1 for x, y in zip(ra, rb))), A[1][c]) if sa == sb else None
+        P = A if m in (0, 3, 4) else B
+        if P is None:
+            return None
+        k = c + {0: 0, 1: 0, 3: -1, 4: 1, 5: -1, 6: 1}[m]
+        return (P[0][k], P[1][k]) if 0 <= k < 80 and k // BLOCK == blk else None
+    for c, (seq, rows) in enumerate(cols):
+        if c % BLOCK == 0:
+            run = None
+        best = None                                   # (bytes, m, kind, code, split)
+        for m in (2, 0, 1, 7, 3, 4, 5, 6):
+            p = pred(m, c)
+            if not p or p[0][0] != seq:
+                continue
+            fix = need[c] is not None and p[1] != need[c]
+            sp = need[c] if fix else p[1]
+            if all(abs(a - b) <= tol for a, b in zip(rows, p[0][1])):
+                if m < 3 and not fix:
+                    k = (0 if run and run[0] == m else 1, m, 'run', None, sp, p[0][1])
+                else:
+                    k = (2 + fix, m, 'one', bytes([0x60 | fix << 3 | m]) + (bytes([sp]) if fix else b''), sp, p[0][1])
+            else:
+                nib = []; extra = bytearray()
+                for a, b in zip(rows, p[0][1]):
+                    d = a - b
+                    if -7 <= d <= 7:
+                        nib.append(d & 15)
+                    else:
+                        nib.append(8); extra.append(a)
+                if len(nib) & 1:
+                    nib.append(0)
+                e = bytes([0x70 | fix << 3 | m]) + (bytes([sp]) if fix else b'') + bytes(nib[i] << 4 | nib[i + 1] for i in range(0, len(nib), 2)) + extra
+                k = (len(e), m, 'one', e, sp, rows)
+            if best is None or k[0] < best[0]:
+                best = k
+        if best is None or best[0] >= 2 + 2 * len(rows):
+            sp = need[c] or 0
+            out += bytes([0x80 | sp << 4 | len(rows)]) + bytes(seq) + bytes(rows)
+            dc.append((seq, tuple(rows))); ds.append(sp); run = None
+            continue
+        _, m, kind, code, sp, r = best
+        if kind == 'run':
+            if run and run[0] == m:
+                out[run[1]] += 1
+            else:
+                run = (m, len(out)); out.append(m << 5)
+        else:
+            out += code; run = None
+        dc.append((seq, tuple(r))); ds.append(sp)
+    return bytes(out), dc, ds
+
+
+def child_starts(data, dc):
+    """where each block of 16 columns begins in pack_child's bytes (dc: the columns they give), and the end"""
+    o = 0; c = 0; out = []
+    while c < 80:
+        if c % BLOCK == 0 and len(out) * BLOCK == c:
+            out.append(o)
+        h = data[o]; o += 1
+        if h & 0x80:
+            o += 2 * (h & 15) + 1; c += 1
+        elif h >> 5 == 3:
+            o += h >> 3 & 1
+            if h & 0x10:
+                n = len(dc[c][1])
+                nb = data[o:o + (n + 1) // 2]; o += (n + 1) // 2
+                o += sum(1 for v in [v for b in nb for v in (b >> 4, b & 15)][:n] if v == 8)
+            c += 1
+        else:
+            c += (h & 31) + 1
+    assert o == len(data) and len(out) == 5
+    return out + [o]
+
+
 def unpack(data):
     cols = []; o = 0; splits = []
     for c in range(80):

@@ -67,12 +67,17 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
   moves a whole place at a time there. Backed out after play: the level stopped reading as one place.
 - `tools/playcheck.py` plays at random (walking, turning, stopping) and compares the map the ROM has drawn at
   each stop with the reference's for where the player stands: 60 of 60 stops the same.
-- Denser places, an experiment (`tools/dense.py`, Python only): the jumps from picture to picture near walls
-  are the 22-unit grid's (the same in every build). A place every 11 units, with today's as key places: 32,284
-  places, 13.5 MB each on its own; 7.8 MB with each column allowed to be a key place's; 3.9 MB when a column
-  may also be the mean of two key places' either side, rows within one of the prediction count as it, and key
-  places are coded against a neighbouring key. Pixels unlike the true view over a walk: 12.0% today, 7.1%.
-- Ready-made cells (`make TILES=1`, the default): the cell columns where a wall's end falls are the slow ones
+- Places every 11 units, made from key places (`tools/edata.py`, `edgepack.pack_child`; `tools/dense.py` was
+  the experiment). The jumps from picture to picture near walls were the 22-unit grid's, the same in every
+  build. Now the places of the old grid are key places, packed on their own as before (8,111, 3.4 MB), and
+  between each two along the grid's lines is a place made from them (16,133, 1.9 MB, 117 bytes each): a
+  column is a key place's, or the mean of the two, or one of those with its rows moved, or its own; rows within
+  one of the true ones count as right. There are no pictures mixed from two places any more, and no places off
+  the key places' lines both ways. The ROM keeps two key places unpacked and makes the place between them in a
+  third buffer, a block of 16 columns at a time. While a door a place's key places see is open, the first of
+  them is shown instead. Pixels unlike the true view over a walk in the Python renderer: 12.0% before, 7.1%.
+  The level is 6.9 MB (422 banks). 40 of 40 views and 120 of 120 stops of random play are the reference's.
+- Ready-made cells (`make TILES=1`; not built now: they are of key places only and do not fit beside the rest): the cell columns where a wall's end falls are the slow ones
   to work out, so each place stores their finished cells (tile and attributes, in runs: about 400 bytes a
   place) and its own picture copies them. `make TILES=0` leaves them out: the level is 3.7 MB, not 7.4, and
   a whole window takes 1.8 VBlanks on average.

@@ -4,6 +4,7 @@
 ; column is made from the two boundaries either side of it.  Turning is the scroll register; only the columns
 ; that come into the window are made for it.
 DEF BUF0        EQU $A000       ; cart RAM: two places unpacked: 80 columns each, 32 bytes a column: rows, split,
+DEF BUF2        EQU $B400       ; (three now: 0 for a place made from key places, 1 and 2 for key places)
 DEF BUF1        EQU $AA00       ;   surfaces (16), rows (14)
 DEF MREC        EQU $B400       ; ... and the columns the view is made from: A's, mixed with B's
 DEF TFLAG0      EQU $B400       ; cart RAM bank 1: beside the two buffers' twins (the ready-made cells, 32 bytes a
@@ -45,20 +46,27 @@ eMix: db
 eBi: db                         ;   the block of the grid he is in: its palettes and colour tables are loaded
 eBj: db
 eLastSt: ds 9                   ; ... as they were when the window was last made
-eSlot: ds 6                     ; the two buffers: the place in each (2), its doors open
+eSlot: ds 9                     ; the three buffers: the place in each (2), its doors open
 eSeenFor:: dw                    ; the place the things' seen flags were last taken from
 eMask0: ds 16                   ; per buffer: which things its place sees
 eMask1: ds 16
+eMask2: ds 16
 eSa: db                         ; the buffers A and B are in
 eSb: db
 uBase: db                       ; unpacking: the buffer's high byte, the doors whose patches go on
 uVar: db
-eGi: db
-eGj: db
+eGi: dw                         ; the point of the grid the player is at
+eGj: dw
+eChild: db                      ; the place is made from key places: these (eChB $FFFF: one only), in these buffers
+eChA: dw
+eChB: dw
+eBufA: db
+eBufB: db
+eKeyLast: db                    ; the buffer the last key place shown was in
 eOx: db
 eOy: db
 tPatch: ds 4
-eHave: ds 2                     ; per buffer: the blocks of its place that are unpacked (a bit each)
+eHave: ds 3                     ; per buffer: the blocks of its place that are unpacked (a bit each)
 uBuf: db
 uK: db
 uNext: db
@@ -262,10 +270,7 @@ RenderHybrid::
     or a                        ;   columns BuildM mixes
     jr nz, .mx
     ld a, [eSa]
-    or a
-    ld a, HIGH(BUF0)
-    jr z, .rb
-    ld a, HIGH(BUF1)
+    call BufHigh
     jr .rb
 .mx call BuildM
     ld a, HIGH(MREC)
@@ -402,224 +407,141 @@ Places:
     ldh a, [hPX + 1]
     sbc HIGH((E_GX0 - E_G / 2) & $FFFF)
     ld d, a
-    push de
     ld bc, E_RECIP
     call MulU16
-    pop de
     ldh a, [hP0 + 2]
     ld [eGi], a
-    call .off
-    ld [eOx], a
+    ldh a, [hP0 + 3]
+    ld [eGi + 1], a
     ldh a, [hPY]
     sub LOW((E_GY0 - E_G / 2) & $FFFF)
     ld e, a
     ldh a, [hPY + 1]
     sbc HIGH((E_GY0 - E_G / 2) & $FFFF)
     ld d, a
-    push de
     ld bc, E_RECIP
     call MulU16
-    pop de
     ldh a, [hP0 + 2]
     ld [eGj], a
-    call .off
-    ld [eOy], a
-    ld a, [eGi]
-    ld b, a
-    ld a, [eGj]
-    ld c, a
+    ldh a, [hP0 + 3]
+    ld [eGj + 1], a
     call GridAt
     ld a, e
     and d
     inc a
     ret z                       ; no place here: all stays as it was
+    xor a
+    ld [eMix], a
+    ld [eB], a
+    ld [eB + 1], a
+    ld [eBv], a
+    call .rec
+    ld a, [wDoorMask]
+    and b
+    ld c, a                     ; the doors it sees that are open now
+    ld a, [eChild]
+    or a
+    jr z, .key
+    ld a, c
+    or a
+    jr z, .child
+    LDDE16 eChA                 ; made from key places, and a door they see is open: the first of them instead
+    call .rec
+    ld a, [wDoorMask]
+    and b
+    ld c, a
+.key                            ; a key place: in buffer 1 or 2 (its doors' patches part of what is unpacked)
     ld a, e
     ld [wPlace], a
     ld a, d
     ld [wPlace + 1], a
-    call Block
-    xor a
-    ld [eMix], a
-    ld a, [eOx]
-    call .abs
-    ld d, a
-    ld a, [eOy]
-    call .abs
-    ld e, a
-    ld a, [eGi]
-    ld b, a
-    ld a, [eGj]
-    ld c, a
+    ld a, c
+    ld [eAv], a
+    call FindSlot
+    jr nc, .kgot
+    ld a, [eKeyLast]
+    cp 1
+    ld a, 2
+    jr z, .kl
+    ld a, 1
+.kl push af
+    call LoadSlot
+    pop af
+.kgot
+    ld [eKeyLast], a
+    ld [eSa], a
+    jp .changed
+.child                          ; made from key places: they in buffers 1 and 2, it in buffer 0
+    ld a, e
+    ld [wPlace], a
     ld a, d
-    cp e
-    jr c, .yaxis
-    or a
-    jp z, .nob
-    ld a, [eOx]
-    bit 7, a
-    jr nz, .xm
-    inc b
-    jr .nbr
-.xm ld a, b
-    or a
-    jp z, .nob
-    dec b
-    jr .nbr
-.yaxis
-    ld d, e
-    ld a, [eOy]
-    bit 7, a
-    jr nz, .ym
-    inc c
-    jr .nbr
-.ym dec c
-.nbr
+    ld [wPlace + 1], a
+    xor a
+    ld [eAv], a
+    LDDE16 eChA
+    ld c, 0
+    call FindSlot
+    jr nc, .agot
     push de
-    call GridAt
-    pop bc
+    LDDE16 eChB                 ; (into the buffer the other is not in)
+    ld c, 0
+    call FindSlot
+    pop de
+    jr c, .a1
+    cp 1
+    ld a, 2
+    jr z, .al
+.a1 ld a, 1
+.al push af
+    ld c, 0
+    call LoadSlot
+    pop af
+.agot
+    ld [eBufA], a
+    LDDE16 eChB
     ld a, e
     and d
     inc a
-    jr z, .nob
-    ld hl, wPlace
+    jr nz, .hasb
+    ld a, $FF
+    ld [eBufB], a
+    jr .cslot
+.hasb
+    ld c, 0
+    call FindSlot
+    jr nc, .bgot
+    ld a, [eBufA]
+    cp 1
+    ld a, 2
+    jr z, .bl
+    ld a, 1
+.bl push af
+    ld c, 0
+    call LoadSlot
+    pop af
+.bgot
+    ld [eBufB], a
+.cslot
+    LDDE16 wPlace
+    ld hl, eSlot
     ld a, [hl+]
     cp e
-    jr nz, .hasb
-    ld a, [hl]
+    jr nz, .cload
+    ld a, [hl+]
     cp d
-    jr z, .nob
-.hasb
-    ld a, e
-    ld [eB], a
-    ld a, d
-    ld [eB + 1], a
-    ld a, b
-    add LOW(MixTab)
-    ld l, a
-    ld a, HIGH(MixTab)
-    adc 0
-    ld h, a
+    jr nz, .cload
     ld a, [hl]
-    ld [eMix], a
     or a
-    jr z, .nob
-    LDDE16 wPlace               ; a busy place (its record says), or its neighbour one: no picture in between
-    call RecOf
-    ld a, l
-    add 5
-    ld l, a
-    ld b, [hl]
-    LDDE16 eB
-    call RecOf
-    ld a, l
-    add 5
-    ld l, a
-    ld a, [hl]
-    or b
-    rlca
-    jr nc, .mixed
+    jr z, .cgot
+.cload
     xor a
-    ld [eMix], a
-    jr .nob
-.mixed
-    ld hl, wPlace               ; half way: the same picture from either side: the lower-numbered place leads
-    ld a, [eB]
-    sub [hl]
-    inc hl
-    ld a, [eB + 1]
-    sbc [hl]
-    jr nc, .nob
-    ld a, [hl]
-    ld b, a
-    ld a, [eB + 1]
-    ld [hl-], a
-    ld a, [hl]
     ld c, a
-    ld a, [eB]
-    ld [hl], a
-    ld a, c
-    ld [eB], a
-    ld a, b
-    ld [eB + 1], a
-.nob                            ; the doors each sees that are open now: their patches are part of what is unpacked
-    LDDE16 wPlace
-    call RecOf
-    inc hl
-    ld a, [hl]
-    and $FE
-    ld b, a
-    ld a, [wDoorMask]
-    and b
-    ld [eAv], a
-    ld a, [eMix]
-    or a
-    jr z, .nb2
-    LDDE16 eB
-    call RecOf
-    inc hl
-    ld a, [hl]
-    and $FE
-    ld b, a
-    ld a, [wDoorMask]
-    and b
-    ld [eBv], a
-    jr .slots
-.nb2
-    xor a
-    ld [eB], a
-    ld [eB + 1], a
-    ld [eBv], a
-.slots
-    LDDE16 wPlace
-    ld a, [eAv]
-    ld c, a
-    call FindSlot
-    jr nc, .gotA
-    ld b, 0                     ; A is in neither buffer: into the one B is not in
-    ld a, [eMix]
-    or a
-    jr z, .la
-    push bc
-    LDDE16 eB
-    ld a, [eBv]
-    ld c, a
-    call FindSlot
-    pop bc
-    jr c, .la
-    xor 1
-    ld b, a
-.la ld a, b
-    push af
-    LDDE16 wPlace
-    ld a, [eAv]
-    ld c, a
-    pop af
-    push af
     call LoadSlot
-    pop af
-.gotA
+.cgot
+    xor a
     ld [eSa], a
-    ld a, [eMix]
-    or a
-    jr z, .changed
-    LDDE16 eB
-    ld a, [eBv]
-    ld c, a
-    call FindSlot
-    jr nc, .gotB
-    ld a, [eSa]
-    xor 1
-    push af
-    LDDE16 eB
-    ld a, [eBv]
-    ld c, a
-    pop af
-    push af
-    call LoadSlot
-    pop af
-.gotB
-    ld [eSb], a
 .changed                        ; other than last time?  Then the whole window again
+    call Block
     ld hl, wPlace
     ld de, eLastSt
     ld b, 9
@@ -645,27 +567,27 @@ Places:
     ld a, 1
     ld [nNewPlace], a
     ret
-.off                            ; e = the low byte of v, a = v / G -> a = v - G * a - G / 2: how far off the grid's point
+.rec                            ; de = a place -> b = the doors it sees; eChild, eChA, eChB from its record.  Keeps de
+    call RecOf
+    inc hl
+    ld a, [hl+]
+    and $FE
     ld b, a
-    add a
+    inc hl
+    inc hl
+    ld a, [hl+]
+    ld [eChA], a
+    ld a, [hl+]
     ld c, a
-    add a
-    add c
-    ld c, a
-    ld a, b
-    swap a
-    and $F0
-    add c
-    ld c, a
-    ld a, e
-    sub c
-    sub E_G / 2
-    ret
-.abs
-    bit 7, a
-    ret z
-    cpl
-    inc a
+    and $7F
+    ld [eChA + 1], a
+    ld a, c
+    and $80
+    ld [eChild], a
+    ld a, [hl+]
+    ld [eChB], a
+    ld a, [hl]
+    ld [eChB + 1], a
     ret
 
 ; the block of the grid the player is in: if it is another (and has colours), its tables and palettes
@@ -750,12 +672,14 @@ SeenFromPlace:
     inc de
     ld a, [hl]
     ld [de], a
-    ld de, eMask0
     ld a, [eSa]
-    or a
-    jr z, .m
-    ld de, eMask1
-.m  ld hl, THINGS + T_STATE
+    swap a
+    add LOW(eMask0)
+    ld e, a
+    ld a, HIGH(eMask0)
+    adc 0
+    ld d, a
+    ld hl, THINGS + T_STATE
     ld b, TH_N
     ld c, 1                     ; the bit
 .t  ld a, [hl]
@@ -789,25 +713,29 @@ SeenFromPlace:
     jr nz, .t
     ret
 
-GridAt:                         ; b, c = a point of the grid -> de = the place it shows ($FFFF: none)
-    ld a, c
-    rlca
-    rlca
-    rlca
-    and 7
+GridAt:                         ; the point (eGi, eGj) of the grid -> de = the place it shows ($FFFF: none)
+    ld a, [eGj]                 ; (1024 bytes a row, 16 rows a bank)
+    ld b, a
+    swap a
+    and 15
+    ld c, a
+    ld a, [eGj + 1]
+    rrca
+    jr nc, .j
+    set 4, c
+.j  ld a, c
     add E_BK_GRID
     ROMBANK
-    ld a, c
-    and 31
+    LDHL16 eGi
+    add hl, hl
+    ld a, b
+    and 15
+    add a
     add a
     add $40
+    add h
     ld h, a
-    ld a, b
-    add a
-    ld l, a
-    jr nc, .n
-    inc h
-.n  ld a, [hl+]
+    ld a, [hl+]
     ld e, a
     ld d, [hl]
     ret
@@ -830,33 +758,55 @@ RecOf:                          ; de = a place -> hl = its 8-byte record (its ba
     set 6, h
     ret
 
-FindSlot:                       ; de = a place, c = its doors open -> carry clear and a = the buffer it is in
-    ld hl, eSlot
-    ld a, [hl+]
-    cp e
-    jr nz, .s1
-    ld a, [hl+]
-    cp d
-    jr nz, .s1
-    ld a, [hl]
-    cp c
-    jr nz, .s1
-    xor a
+FindSlot:                       ; de = a key place, c = its doors open -> carry clear and a = the buffer (1, 2) it is in
+    ld b, 1                     ;   Keeps de, c
+    call .is
+    jr z, .y
+    ld b, 2
+    call .is
+    jr z, .y
+    scf
     ret
-.s1 ld hl, eSlot + 3
-    ld a, [hl+]
-    cp e
-    jr nz, .no
-    ld a, [hl+]
-    cp d
-    jr nz, .no
-    ld a, [hl]
-    cp c
-    jr nz, .no
-    ld a, 1
+.y  ld a, b
     or a
     ret
-.no scf
+.is ld a, b
+    call SlotPtr
+    ld a, [hl+]
+    cp e
+    ret nz
+    ld a, [hl+]
+    cp d
+    ret nz
+    ld a, [hl]
+    cp c
+    ret
+SlotPtr:                        ; a = a buffer -> hl = its three bytes of eSlot
+    ld l, a
+    add a
+    add l
+    add LOW(eSlot)
+    ld l, a
+    ld a, HIGH(eSlot)
+    adc 0
+    ld h, a
+    ret
+HavePtr:                        ; a = a buffer -> hl = its byte of eHave
+    add LOW(eHave)
+    ld l, a
+    ld a, HIGH(eHave)
+    adc 0
+    ld h, a
+    ret
+BufHigh:                        ; a = a buffer -> a = the high byte of where it is
+    or a
+    jr nz, .n0
+    ld a, HIGH(BUF0)
+    ret
+.n0 dec a
+    ld a, HIGH(BUF1)
+    ret z
+    ld a, HIGH(BUF2)
     ret
 
 ; the columns the view is made from: A's, with the rows of those B has the same surfaces in moved eMix
@@ -979,7 +929,7 @@ MixTab:                         ; how far off the grid's point (0..11) -> sixtee
 EdgesInit::
     ld a, $FF
     ld hl, wPlace
-    ld b, 9 + 9 + 6 + 2
+    ld b, 9 + 9 + 9 + 2
 .i  ld [hl+], a
     dec b
     jr nz, .i
@@ -990,23 +940,15 @@ EdgesInit::
 ; read; its columns are unpacked a block of 16 at a time when the view first needs them (NeedBlocks)
 LoadSlot:
     ld [uBuf], a
-    ld hl, eSlot
-    ld b, 0
-    or a
-    jr z, .s
-    ld hl, eSlot + 3
-    inc b
-.s  ld a, e
+    call SlotPtr
+    ld a, e
     ld [hl+], a
     ld a, d
     ld [hl+], a
     ld [hl], c
-    ld hl, eHave
-    ld a, b
-    or a
-    jr z, .h
-    inc hl
-.h  ld [hl], 0
+    ld a, [uBuf]
+    call HavePtr
+    ld [hl], 0
     call RecOf
     ld a, [hl+]
     ld b, a
@@ -1020,12 +962,14 @@ LoadSlot:
     ld [rROMB0], a
     ld a, c
     ld [rROMB1], a
-    ld de, eMask0
     ld a, [uBuf]
-    or a
-    jr z, .m0
-    ld de, eMask1
-.m0 ld b, TH_MASKW
+    swap a
+    add LOW(eMask0)
+    ld e, a
+    ld a, HIGH(eMask0)
+    adc 0
+    ld d, a
+    ld b, TH_MASKW
 .mk ld a, [hl+]
     ld [de], a
     inc de
@@ -1074,20 +1018,12 @@ NeedBlocks:
     ld [uWant], a
     ld a, [eSa]
     call .slot
-    ld a, [eMix]
-    or a
-    jr z, .x
-    ld a, [eSb]
-    call .slot
-.x  pop bc
+    pop bc
     ret
 .slot
     ld [uBuf], a
-    ld hl, eHave
-    or a
-    jr z, .s0
-    inc hl
-.s0 ld a, [hl]
+    call HavePtr
+    ld a, [hl]
     cpl
     ld hl, uWant
     and [hl]
@@ -1097,8 +1033,11 @@ NeedBlocks:
 .k  ld [uK], a
     ld hl, uMiss
     srl [hl]
-    call c, UnpackBlock
-    ld a, [uK]
+    jr nc, .nk
+    ld a, [eSa]                 ; (a place made from key places takes their blocks first, in their buffers)
+    ld [uBuf], a
+    call UnpackBlock
+.nk ld a, [uK]
     inc a
     cp 5
     jr c, .k
@@ -1114,13 +1053,12 @@ UnpackBlock:                    ; block uK of the place of buffer uBuf
     xor a
 .nx ld [uNext], a               ; (the first column of the block after)
     ld a, [uBuf]
-    ld hl, eSlot
     or a
-    ld a, HIGH(BUF0)
-    jr z, .b
-    ld hl, eSlot + 3
-    ld a, HIGH(BUF1)
-.b  ld [uBase], a
+    jp z, ChildBlock
+    call BufHigh
+    ld [uBase], a
+    ld a, [uBuf]
+    call SlotPtr
     ld a, [hl+]
     ld e, a
     ld a, [hl+]
@@ -1533,14 +1471,291 @@ ENDC
     adc 0
     ld h, a
     ld b, [hl]
-    ld hl, eHave
     ld a, [uBuf]
-    or a
-    jr z, .hv
-    inc hl
-.hv ld a, [hl]
+    call HavePtr
+    ld a, [hl]
     or b
     ld [hl], a
+    ret
+
+; block uK of the place in buffer 0, made from its key places' (edgepack.pack_child)
+ChildBlock:
+    ld a, [eBufA]
+    call .parent
+    ld a, [eBufB]
+    cp $FF
+    call nz, .parent
+    xor a
+    ld [uBuf], a
+    LDDE16 eSlot
+    call RecOf
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    and 1
+    ld c, a
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    ld a, b
+    ld [rROMB0], a
+    ld a, c
+    ld [rROMB1], a
+    ld a, [uK]
+    add a
+    add TH_MASKW
+    ld l, a
+    ld h, 0
+    add hl, de
+    ld a, [hl+]
+    ld d, [hl]
+    ld e, a
+    ld a, [uK]
+    add a
+    add HIGH(BUF0)
+    ld h, a
+    ld l, 0
+    ld a, 16
+    ldh [hT2], a
+.item
+    ld a, [de]
+    inc de
+    bit 7, a
+    jr nz, .own
+    ld b, a
+    and $60
+    cp $60
+    jr z, .ext
+    ld a, b                     ; a run of columns as a key place has them (or the mean of the two)
+    and 31
+    inc a
+    ld c, a
+    ld a, b
+    swap a
+    rrca
+    and 3
+    ld b, a
+.run
+    push bc
+    ld a, b
+    call .make
+    pop bc
+    call .adv
+    dec c
+    jr nz, .run
+    jr .more
+.ext                            ; one column: from where, its split, its rows moved
+    push bc
+    ld a, b
+    and 7
+    call .make
+    pop bc
+    bit 3, b
+    jr z, .nosp
+    ld a, [de]
+    inc de
+    inc l
+    ld [hl], a
+    dec l
+.nosp
+    bit 4, b
+    call nz, .moved
+    call .adv
+    jr .more
+.own                            ; a column of its own: rows, split; the surfaces; the rows
+    ld b, a
+    push hl
+    and 15
+    ld c, a
+    ld [hl+], a
+    ld a, b
+    swap a
+    and 7
+    ld [hl+], a
+    ld b, c
+    inc b
+.os ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .os
+    pop hl
+    push hl
+    ld a, l
+    or 18
+    ld l, a
+    ld a, c
+    or a
+    jr z, .oe
+    ld b, c
+.ow ld a, [de]
+    inc de
+    ld [hl+], a
+    dec b
+    jr nz, .ow
+.oe pop hl
+    call .adv
+.more
+    ldh a, [hT2]
+    or a
+    jr nz, .item
+    xor a
+    ld [rROMB1], a
+    ld a, [uK]
+    add LOW(BlkBit)
+    ld l, a
+    ld a, HIGH(BlkBit)
+    adc 0
+    ld h, a
+    ld a, [eHave]
+    or [hl]
+    ld [eHave], a
+    ret
+.adv
+    ld a, l
+    add 32
+    ld l, a
+    jr nc, .a1
+    inc h
+.a1 ldh a, [hT2]
+    dec a
+    ldh [hT2], a
+    ret
+.parent                         ; a = a key place's buffer: its block uK there
+    ld [uBuf], a
+    call HavePtr
+    ld b, [hl]
+    ld a, [uK]
+    add LOW(BlkBit)
+    ld l, a
+    ld a, HIGH(BlkBit)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    and b
+    ret nz
+    jp UnpackBlock
+.make                           ; a = from where (0..7): that column's record to hl.  Keeps hl, de
+    push de
+    push hl
+    ld c, a
+    add a
+    add LOW(.tab)
+    ld e, a
+    ld a, HIGH(.tab)
+    adc 0
+    ld d, a
+    ld a, [de]
+    ld b, a                     ; whose: 0 A, 1 B, 2 its own
+    inc de
+    ld a, [de]                  ; which: this column, the one before, the one after
+    ld d, h
+    bit 7, a
+    jr z, .po
+    add l
+    jr c, .ok
+    dec d
+    jr .ok
+.po add l
+    jr nc, .ok
+    inc d
+.ok ld e, a
+    ld a, b
+    cp 2
+    jr z, .cp
+    or a
+    ld a, [eBufA]
+    jr z, .bb
+    ld a, [eBufB]
+.bb cp 1
+    ld a, HIGH(BUF1) - HIGH(BUF0)
+    jr z, .dd
+    ld a, HIGH(BUF2) - HIGH(BUF0)
+.dd add d
+    ld d, a
+.cp ld b, 32
+.c1 ld a, [de]
+    inc e
+    ld [hl+], a
+    dec b
+    jr nz, .c1
+    ld a, c
+    cp 2
+    jr nz, .md
+    pop hl                      ; the mean of the two key places' rows
+    push hl
+    ld a, [eBufB]
+    cp 1
+    ld a, HIGH(BUF1) - HIGH(BUF0)
+    jr z, .d2
+    ld a, HIGH(BUF2) - HIGH(BUF0)
+.d2 add h
+    ld d, a
+    ld a, l
+    or 18
+    ld l, a
+    ld e, a
+    ld b, 14
+.m1 ld a, [de]
+    add [hl]
+    rra
+    ld [hl+], a
+    inc e
+    dec b
+    jr nz, .m1
+.md pop hl
+    pop de
+    ret
+.tab
+    db 0, 0, 1, 0, 0, 0, 0, $E0, 0, $20, 1, $E0, 1, $20, 2, $E0
+.moved                          ; the record at hl: its rows moved by the nibbles at de (8: the row itself, after them)
+    ld a, [hl]
+    or a
+    ret z
+    push hl
+    ldh [hT0], a
+    inc a
+    srl a
+    ld c, a
+    ld b, 0
+    ld a, l
+    or 18
+    ld l, a
+    push hl
+    ld h, d
+    ld l, e
+    add hl, bc
+    ld b, h
+    ld c, l
+    pop hl
+    xor a
+    ldh [hT1], a
+.un ldh a, [hT1]
+    xor 1
+    ldh [hT1], a
+    jr z, .lo
+    ld a, [de]
+    swap a
+    jr .nb
+.lo ld a, [de]
+    inc de
+.nb and 15
+    cp 8
+    jr nz, .dl
+    ld a, [bc]
+    inc bc
+    jr .st
+.dl jr c, .ps
+    or $F0
+.ps add [hl]
+.st ld [hl+], a
+    ldh a, [hT0]
+    dec a
+    ldh [hT0], a
+    jr nz, .un
+    ld d, b
+    ld e, c
+    pop hl
     ret
 
 ; ---------------------------------------------------------------- a cell column from its two boundaries
