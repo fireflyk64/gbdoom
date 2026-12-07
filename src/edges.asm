@@ -31,7 +31,8 @@ ENDM
 
 SECTION "evars", WRAM0
 wHead:: dw                      ; where the player looks: pixels along the strip, 0..1279 (two turns)
-wPlace:: ds 3                   ; the place unpacked, and which of its pictures (1: with its door open)
+wPlace:: ds 3                   ; the place unpacked, and which of its doors' patches are on it (a bit each)
+tPatch: ds 4
 nC0:: db                        ; the first cell drawn (0..159)
 nCx: db                         ; ... in the panorama (0..79)
 nDrew:: db
@@ -298,27 +299,13 @@ PlaceEdges:
     add hl, hl
     add hl, hl
     set 6, h
-    inc hl                      ; has it a door, and is that door open?  Then its second picture
+    inc hl                      ; the doors it sees that are open now (a bit each): their patches go over it
     ld a, [hl-]
-    srl a
-    ld c, 0
-    jr z, .which
-    push hl
-    add LOW(wDoorOpen - 1)
-    ld l, a
-    ld a, HIGH(wDoorOpen - 1)
-    adc 0
-    ld h, a
-    ld a, [hl]
-    pop hl
-    or a
-    jr z, .which
-    ld c, 1
-    inc hl
-    inc hl
-    inc hl
-    inc hl
-.which
+    and $FE
+    ld c, a
+    ld a, [wDoorMask]
+    and c
+    ld c, a
     pop de
     push hl
     ld hl, wPlace               ; the one already unpacked?
@@ -350,7 +337,16 @@ PlaceEdges:
     ld c, a
     ld a, [hl+]
     ld e, a
-    ld d, [hl]
+    ld a, [hl+]
+    ld d, a
+    push de
+    ld de, tPatch               ; (where its patches are: kept while the record's bank is here)
+    REPT 4
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    ENDR
+    pop de
     ld a, b                     ; (the places' banks may be past 255: the ninth bank bit)
     ld [rROMB0], a
     ld a, c
@@ -491,6 +487,92 @@ PlaceEdges:
     dec a
     ldh [hT2], a
     jp nz, .ucol
+    ; ---- the patches of its doors that are open
+    ld a, [wPlace + 2]
+    or a
+    jr z, .pdone
+    ld hl, tPatch
+    ld a, [hl+]
+    ld [rROMB0], a
+    ld a, [hl+]
+    ld [rROMB1], a
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    or h
+    jr z, .pdone
+.pl ld a, [hl+]                 ; which door; how many bytes follow
+    or a
+    jr z, .pdone
+    ld b, a
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, 1
+.sh add a
+    dec b
+    jr nz, .sh
+    ld b, a
+    ld a, [wPlace + 2]
+    and b
+    jr nz, .apply
+    add hl, de
+    jr .pl
+.apply
+    ld a, [hl+]
+    ldh [hT2], a
+.pc ld a, [hl+]                 ; a column: its record over the one unpacked
+    push hl
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, h
+    add HIGH(COLREC)
+    ld d, a
+    ld e, l
+    pop hl
+    ld a, [hl+]
+    ld b, a
+    and 15
+    ld c, a
+    ld [de], a
+    inc e
+    ld a, b
+    swap a
+    and 7
+    ld [de], a
+    inc e
+    ld b, c
+    inc b
+.ps ld a, [hl+]
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .ps
+    ld a, e
+    and $E0
+    or 18
+    ld e, a
+    ld a, c
+    or a
+    jr z, .pn
+    ld b, c
+.pr ld a, [hl+]
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .pr
+.pn ldh a, [hT2]
+    dec a
+    ldh [hT2], a
+    jr nz, .pc
+    jr .pl
+.pdone
     xor a
     ld [rROMB1], a
     ret

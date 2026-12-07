@@ -171,10 +171,7 @@ def main():
     asm.append(f'SECTION "lv_bmap", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_bmap.bin"')
     bank += 1
     hdr += bytes([bank])                          # the junction table: 81 << 10 bytes
-    for o in range(0, len(J[1]), 16384):
-        w(f'lv_junc{o // 16384}.bin', J[1][o:o + 16384])
-        asm.append(f'SECTION "lv_junc{o // 16384}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/lv_junc{o // 16384}.bin"')
-        bank += 1
+    # (the first renderer's junction table is no longer in the ROM)
     # the draw scripts: a table of (bank, address) per subsector and direction, then the scripts, each whole in a bank
     import panolab, edata
     lab = panolab.Lab(lv)
@@ -246,7 +243,8 @@ def main():
     inc.append(f'DEF HY_HEAD0 EQU {(-lv.start[2] * 640 // 360) % 640}')
     assert len(lv.vertexes) <= 1024, 'more vertexes than the angle cache holds'
     # the places, last in the ROM (only their banks may be past 255).  Each has 8 bytes: bank low, bank high |
-    # its door << 1 (0: none), address; then the bank (low, high) and address of its picture with that door open
+    # a bit for each door it sees (bits 1..7), address; then the bank (low, high) and address of its patches for
+    # those doors when open (address 0: none)
     fb = [bytearray()]
 
     def put(data):
@@ -256,13 +254,13 @@ def main():
         fb[-1] += data
         return at
     where = [put(d) for d in ED.packed]
-    alts = {i: (d, put(data)) for i, (d, data) in sorted(ED.alt.items())}
+    pat = {i: put(ED.patch_bytes(i)) for i in sorted(ED.patches)}
     nrec = (len(ED.packed) * 8 + 16383) // 16384
     first = bank + nrec
     rec = bytearray()
     for i, (bk, ad) in enumerate(where):
-        d, (abk, aad) = alts.get(i, (0, (0, 0)))
-        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | d << 1, ad, (first + abk) & 255, (first + abk) >> 8, aad)
+        pb, pa = pat.get(i, (-first, 0))
+        rec += struct.pack('<BBHBBH', (first + bk) & 255, (first + bk) >> 8 | ED.door_bits(i), ad, (first + pb) & 255, (first + pb) >> 8, pa)
     inc.append(f'DEF E_BK_REC EQU {bank}')
     for o in range(0, len(rec), 16384):
         w(f'e_rec{o // 16384}.bin', rec[o:o + 16384])
@@ -274,7 +272,7 @@ def main():
         asm.append(f'SECTION "e_data{i}", ROMX[$4000], BANK[{bank}]\n    INCBIN "build/e_data{i}.bin"')
         bank += 1
     assert bank <= 512, 'more than 512 banks'
-    print(f'{len(ED.packed)} places, {len(alts)} of them with a door\'s second picture; {len(fb)} banks of them')
+    print(f'{len(ED.packed)} places, {len(pat)} of them with doors\' patches ({sum(len(ED.patch_bytes(i)) for i in pat)} bytes); {len(fb)} banks of them')
     ids = bytearray()
     for L in lv.linedefs:
         if L['special'] == 1:

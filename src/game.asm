@@ -18,7 +18,7 @@ wViewDirty:: db                 ; a door moved: the view again
 wUseHeld: db
 gDoors: ds 4 * 4                ; doors in motion: its record (2; 0: none), state (1 up, 2 open, 3 down), timer
 gState: db
-wDoorOpen:: ds 8                ; per door: it is not shut
+wDoorMask:: db                  ; the doors that are not shut: bit 1 the first, ...
 gSlotT: dw
 gTarget: dw
 wThDirty:: db
@@ -1331,12 +1331,23 @@ DoorFlag:
     ld a, [hl]
     or a
     jr z, .no
-    add LOW(wDoorOpen - 1)
-    ld l, a
-    ld a, HIGH(wDoorOpen - 1)
-    adc 0
-    ld h, a
-    ld [hl], b
+    ld c, a
+    ld a, 1
+.sh add a
+    dec c
+    jr nz, .sh
+    ld c, a
+    ld hl, wDoorMask
+    ld a, b
+    or a
+    ld a, c
+    jr z, .off
+    or [hl]
+    jr .st
+.off
+    cpl
+    and [hl]
+.st ld [hl], a
     ld a, 1
     ld [wViewDirty], a
 .no pop bc

@@ -48,14 +48,16 @@ class Data:
                     q = lab.place((self.gx0 + G * i, self.gy0 + G * j), G) if i < self.nbx else None
                     self.grid.append(0xFFFF if q is None else self.index[q])
             pickle.dump((self.packed, self.grid), open(path, 'wb'))
-        # a place that sees a door has a second picture, with the door open (one door a place: the one that
-        # changes most of it)
+        # a place that sees a door has, for that door, the columns that are otherwise when it is open: a patch
+        # over the place unpacked.  [door (1..7)][bytes that follow, 2][columns][column, then as edgepack's
+        # column with surfaces of its own] ...; the place's patches end with a 0
         self.doors = door_sectors(lv)
-        path = os.path.join(cache, f'edoors_{h}.pickle')
+        assert len(self.doors) <= 7
+        path = os.path.join(cache, f'epatch_{h}.pickle')
         if os.path.exists(path):
-            self.alt = pickle.load(open(path, 'rb'))
+            self.patches = pickle.load(open(path, 'rb'))
         else:
-            self.alt = {}; best = {}
+            self.patches = {}
             for d, (s, target) in enumerate(self.doors):
                 was = lv.sectors[s]['ceil']
                 lv.sectors[s]['ceil'] = target
@@ -68,12 +70,24 @@ class Data:
                         continue
                     img = lab2.stored(q)[0]; lab2.cache.clear()
                     cols = columns(img)
-                    old, _ = edgepack.unpack(self.packed[i])
-                    diff = sum(1 for a, b in zip(cols, old) if a != b)
-                    if diff and diff > best.get(i, 0):
-                        splits = [edgeview.split_of(img, (c - 1) % 80, cols[c - 1], cols[c]) for c in range(80)]
-                        self.alt[i] = (d + 1, edgepack.pack(cols, splits)[0]); best[i] = diff
-            pickle.dump(self.alt, open(path, 'wb'))
+                    old, osplit = edgepack.unpack(self.packed[i])
+                    if cols == old:
+                        continue
+                    out = bytearray(); n = 0
+                    for c in range(80):
+                        sp = edgeview.split_of(img, (c - 1) % 80, cols[c - 1], cols[c]) if cols[c - 1][0] != cols[c][0] else 0
+                        if (cols[c], sp) != (old[c], osplit[c]):
+                            seq, rows = cols[c]
+                            out += bytes([c, 0x80 | sp << 4 | len(rows)]) + bytes(seq) + bytes(rows); n += 1
+                    if n:
+                        self.patches.setdefault(i, []).append((d + 1, bytes([n]) + bytes(out)))
+            pickle.dump(self.patches, open(path, 'wb'))
+
+    def patch_bytes(self, i):
+        return b''.join(bytes([d]) + struct.pack('<H', len(p)) + p for d, p in self.patches[i]) + b'\0'
+
+    def door_bits(self, i):
+        return sum(1 << d for d, _ in self.patches.get(i, []))
 
     def place_of(self, x, y, last=None):
         """the place the ROM shows a player at (x, y): its index, or `last` where the grid has none"""

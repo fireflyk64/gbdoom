@@ -24,8 +24,8 @@ left 128 pixels.
 - **The build** (`tools/pano.py`, `tools/panoedge.py`, `tools/edgepack.py`, `tools/edata.py`) makes, for a
   place every 22 units of the level, the whole turn seen from it, and keeps it as edges: at each of the 80
   cell boundaries, the surfaces down the column and the rows where they change, with where a wall's end falls
-  between two boundaries. Packed in bytes, each place on its own: about 425 bytes, 3.5 MB for E1M1, and 0.9 MB more for
-  the second pictures of the 2,159 places that see a door (311 banks, 4.9 MB, in all). The places' banks may be past 255 (the ninth bank bit).
+  between two boundaries. Packed in bytes, each place on its own: about 425 bytes, 3.5 MB for E1M1. A place that sees a door
+  has a patch for it: the columns that are otherwise when the door is open (2,159 places, 0.24 MB). The places' banks may be past 255 (the ninth bank bit).
 - **The ROM** (`src/edges.asm`, which is `tools/edgeview.py` line for line) unpacks the place nearest the
   player when he comes to it, and makes each cell column of the view from the two boundaries either side:
   an edge between surfaces both have runs straight from one row to the other and its cells come from the edge
@@ -51,8 +51,8 @@ compares what a stored place gives with the exact picture; `tools/panoedgewalk.p
 - Speed (binjgb, Game Boy Color at double speed): turning is 60 a second. A whole window takes 2.5 VBlanks on
   average over the test views and 3.6 at worst, in plain code (the hybrid: 3.8 and 7.3); a new place also has to
   be unpacked. Walking, the picture changes when the player comes to the next place, every 22 units.
-- A place that sees a door has a second picture with that door open (one door a place), shown while the door
-  is not shut; the door does not rise in the picture, it is shut or open.
+- A door that is not shut shows open, by its patch over each place that sees it; it does not rise in the
+  picture, it is shut or open.
 - Things (enemies, pickups, lamps) are hardware sprites (`tools/things.py`, `src/things.asm`): their pictures
   come from the WAD at build time, at seven sizes in three colours; the nearest six a table says the player's
   subsector can see are shown, moved with the scroll while turning.
