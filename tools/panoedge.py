@@ -44,39 +44,75 @@ if __name__ == '__main__':
         E[q] = columns(lab.stored(q)[0]); lab.cache.clear()
     counts = {64: 908, 32: 3817 - 908, 16: 15871 - 3817, 8: 62249 - 15871}
     nsurf = len({s for e in E.values() for seq, _ in e for s in seq})
-    for use_parent in (False, True):
-        # what each column is coded from: the same column of the parent place, the column to its left, or nothing
-        H = collections.defaultdict(collections.Counter); per = collections.defaultdict(lambda: collections.Counter())
-        raw = collections.Counter()
-        for q in region:
-            e = E[q]; p = parent.get(q) if use_parent else None
-            pe = E.get(p) if p is not None else None
-            for c in range(80):
-                seq, rows = e[c]
-                if pe is not None and pe[c][0] == seq:
-                    H['mode'][0] += 1; per[q]['mode', 0] += 1
-                    for a, b in zip(rows, pe[c][1]):
-                        H['dt'][a - b] += 1; per[q]['dt', a - b] += 1
-                elif c and e[c - 1][0] == seq:
-                    H['mode'][1] += 1; per[q]['mode', 1] += 1
-                    for a, b in zip(rows, e[c - 1][1]):
-                        H['dx'][a - b] += 1; per[q]['dx', a - b] += 1
-                else:
-                    H['mode'][2] += 1; per[q]['mode', 2] += 1
-                    raw[q] += 4 + len(seq) * math.log2(nsurf) + len(rows) * 7
+
+    def get(q):
+        if q not in E:
+            E[q] = columns(lab.stored(q)[0]); lab.cache.clear()
+        return E[q]
+
+    def estimate(T, two, levels=(64, 32, 16, 8)):
+        """bytes a place by level.  T: a row is left as predicted if within T of the truth (what is stored is then
+        what the next level is predicted from); two: predicted from the places either side, not one"""
+        R = {}; H = collections.defaultdict(collections.Counter); per = collections.defaultdict(collections.Counter)
+        raw = collections.Counter(); off = []
+        for g in levels:
+            for q in sorted(known):
+                if level_of(q) != g and not (g == levels[-1] and level_of(q) < g):
+                    continue
+                if level_of(q) < levels[-1]:
+                    continue
+                e = E[q]; p = parent.get(q)
+                p1 = R.get(p) if p is not None else None
+                p2 = None
+                if two and p is not None:
+                    o = (2 * q[0] - p[0], 2 * q[1] - p[1])
+                    if o in lab.grid(2 * g) and lab.sees(q, o):
+                        if o not in R:
+                            R[o] = get(o)
+                        p2 = R[o]
+                rec = []
+                for c in range(80):
+                    seq, rows = e[c]
+                    pred = None
+                    if p1 is not None and p1[c][0] == seq:
+                        pred = p1[c][1]
+                        if p2 is not None and p2[c][0] == seq:
+                            pred = tuple((a + b + 1) // 2 for a, b in zip(pred, p2[c][1]))
+                        mode = 0
+                    elif p2 is not None and p2[c][0] == seq:
+                        pred = p2[c][1]; mode = 3
+                    elif c and e[c - 1][0] == seq:
+                        pred = rec[c - 1][1]; mode = 1
+                    if pred is None:
+                        H['mode'][2] += 1; per[q]['mode', 2] += 1
+                        raw[q] += 4 + len(seq) * math.log2(nsurf) + len(rows) * 7
+                        rec.append((seq, rows)); continue
+                    H['mode'][mode] += 1; per[q]['mode', mode] += 1
+                    out = []
+                    for a, b in zip(rows, pred):
+                        d = a - b
+                        if abs(d) <= T:
+                            d = 0
+                        k = 'dx' if mode == 1 else 'dt'
+                        H[k][d] += 1; per[q][k, d] += 1
+                        out.append(b + d); off.append(abs(b + d - a))
+                    rec.append((seq, tuple(out)))
+                R[q] = rec
         cost = {k: {s: -math.log2(v / sum(h.values())) for s, v in h.items()} for k, h in H.items()}
-        size = {q: (sum(n * cost[k][s] for (k, s), n in per[q].items()) + raw[q]) / 8 for q in region}
         by = collections.defaultdict(list)
         for q in region:
-            by[level_of(q)].append(size[q])
-        tot = sum(np.mean(by[g]) * counts[g] for g in by) / 1e6
-        m = H['mode']; n = sum(m.values())
-        print(('from the parent place, else the column to the left' if use_parent else 'each place on its own (from the column to the left)') + ':')
-        print('   bytes a place by level: ' + ', '.join(f'{g}: {np.mean(by[g]):.0f}' for g in (64, 32, 16, 8)) + f';  whole level {tot:.1f} MB')
-        print(f'   columns coded from the parent {100 * m[0] / n:.0f}%, from the left {100 * m[1] / n:.0f}%, afresh {100 * m[2] / n:.0f}%')
-        for k in ('dt', 'dx'):
-            if H[k]:
-                h = H[k]; t = sum(h.values())
-                print(f'   {"rows against the parent" if k == "dt" else "rows against the left"}: unchanged {100 * h[0] / t:.0f}%, within 1 {100 * (h[0] + h[1] + h[-1]) / t:.0f}%, {bits(h) / t:.2f} bits each')
-    e = [len(r) for q in region for _, r in E[q]]
-    print(f'edges crossing a cell boundary: {np.mean(e):.1f} on average, {max(e)} at most; {nsurf} surfaces')
+            if q in R and (per[q] or raw[q]):
+                by[level_of(q)].append((sum(n * cost[k][s] for (k, s), n in per[q].items()) + raw[q]) / 8)
+        return by, H, float(np.mean(off)) if off else 0.0
+
+    print(f'{"":44}{"bytes a place, by level":^28}{"whole level, MB, a place every":>34}')
+    print(f'{"":44}{"64":>7}{"32":>7}{"16":>7}{"8":>7}{"8":>12}{"16":>8}{"32":>8}')
+    for name, T, two in (('one parent, exact', 0, False), ('one parent, rows within 1', 1, False), ('one parent, rows within 2', 2, False),
+                         ('two parents, exact', 0, True), ('two parents, rows within 1', 1, True), ('two parents, rows within 2', 2, True)):
+        by, H, off = estimate(T, two)
+        m = {g: float(np.mean(by[g])) for g in (64, 32, 16, 8)}
+        tot = lambda gs: sum(m[g] * counts[g] for g in gs) / 1e6
+        print(f'{name:44}' + ''.join(f'{m[g]:7.0f}' for g in (64, 32, 16, 8)) + f'{tot((64, 32, 16, 8)):12.1f}{tot((64, 32, 16)):8.1f}{tot((64, 32)):8.1f}'
+              + f'   rows off by {off:.2f} on average')
+    mm = H['mode']; n = sum(mm.values())
+    print(f'(last line: columns from both or one parent {100 * (mm[0] + mm[3]) / n:.0f}%, from the left {100 * mm[1] / n:.0f}%, afresh {100 * mm[2] / n:.0f}%)')
